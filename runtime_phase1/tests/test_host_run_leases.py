@@ -4896,6 +4896,61 @@ def test_claude_code_usage_limit_closes_its_route_until_the_providers_own_reset(
         assert datetime.fromisoformat(row["cooldown_until"]) <= datetime.now(timezone.utc) + timedelta(hours=1)
 
 
+def test_claude_code_reset_on_its_api_error_message_closes_the_route_until_then(tmp_path):
+    """9 Dec live: Claude Code 2.1 states the reset on the API-error message its final result reports, not on the
+    result, so the route still cooled for the default 20 minutes. The events below have the live run's shape."""
+    store = Store(str(tmp_path / "provider-claude-live-reset.sqlite3"))
+    project = store.create_project("owner-a", "Project claude-live", "Goal claude-live", "claude-code",
+                                   tenant_id="tenant-a")
+    runtime = ProfiledWorkerRuntime(base_dir=str(tmp_path / "runtime"))
+    service = WorkersProjectsService(store, runtime, reconcile_on_startup=False)
+    reset_at = (datetime.now(timezone.utc) + timedelta(days=4)).replace(microsecond=0)
+    info = {"status": "rejected", "resetsAt": int(reset_at.timestamp()), "rateLimitType": "seven_day",
+            "overageStatus": "rejected", "overageDisabledReason": "org_level_disabled", "isUsingOverage": False}
+
+    def limited(name, message_session):
+        worker = store.create_worker(
+            project_id=project["project_id"], owner_id="owner-a", name=f"Worker {name}", role="conversation-agent",
+            profile="claude-code", backend="claude-code", runtime="claude-code", model=f"synthetic-{name}",
+            execution_mode="host", tenant_id="tenant-a")
+        run = store.create_run(worker["worker_id"], project["project_id"], f"Instruction {name}")
+        session = "00000000-0000-4000-8000-000000000001"
+        events = [
+            {"type": "system", "subtype": "init", "session_id": session, "model": "synthetic-model"},
+            {"type": "system", "subtype": "status", "status": "requesting", "session_id": session},
+            {"type": "rate_limit_event", "rate_limit_info": {**info, "unifiedWindows": {"seven_day": {
+                "utilization": 1, "resetsAt": info["resetsAt"], "status": "rejected"}}}, "session_id": session},
+            {"type": "assistant", "parent_tool_use_id": None, "session_id": message_session, "error": "rate_limit",
+             "is_api_error_message": True, "api_error_status": 429, "api_error": "usage_limit_reached",
+             "api_error_params": {"rate_limit_info": info}, "api_error_type": "rate_limit_error",
+             "api_error_origin": "first_party",
+             "message": {"id": "synthetic-message", "model": "<synthetic>", "role": "assistant", "type": "message",
+                         "stop_reason": "stop_sequence", "content": [{"type": "text", "text": "Synthetic limit text"}]}},
+            {"type": "result", "subtype": "success", "is_error": True, "num_turns": 1, "duration_ms": 611,
+             "api_error_status": 429, "api_error_type": "rate_limit_error", "api_error_origin": "first_party",
+             "api_error": "usage_limit_reached", "terminal_reason": "api_error", "result": "Synthetic limit text",
+             "session_id": session, "stop_reason": "stop_sequence", "total_cost_usd": 0},
+        ]
+        source = runtime.host_claude._provider_process_exit_error_for_run(
+            worker=worker, run_id=str(run["run_id"]), exit_code=1,
+            stdout="\n".join(json.dumps(event) for event in events), stderr="",
+            message="claude-code exited with code 1")
+        fields = classify_runtime_error(source, runtime_name="claude-code").as_store_fields()
+        return service._record_provider_route_failure(worker, run, fields, source)
+
+    try:
+        live = limited("live", "00000000-0000-4000-8000-000000000001")
+        # An API-error message of another native session is not this result's.
+        other = limited("other-session", "00000000-0000-4000-8000-000000000002")
+    finally:
+        service.shutdown()
+
+    assert live["failure_class"] == "provider_rate_limited"
+    assert live["cooldown_source"] == "provider_exact"
+    assert live["cooldown_until"] == reset_at.isoformat()
+    assert other["cooldown_source"] == "default"
+
+
 def test_generic_process_exit_cannot_mutate_provider_health(tmp_path):
     store = Store(str(tmp_path / "provider-process-exit.sqlite3"))
     _project, worker, run = _active_worker_and_run(

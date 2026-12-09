@@ -7211,6 +7211,10 @@ class ConversationProvider:
         session = self.store.get_provider_session_by_id(str(record["session_id"])) or {}
         worker = self.store.get_worker(str(run.get("worker_id") or "")) or {}
         profile, separator, native_model = configured.partition(":")
+        # The elected Worker runs the catalog's native model for this id, which is not always the
+        # text after the colon: Codex's usual model ("codex-cli:native-default") has none (no -m).
+        catalog = GLASSHIVE_MODELS.get(configured)
+        worker_model = catalog.native_model if catalog is not None else native_model
         if (session.get("owner_id") != record.get("owner_id")
                 or worker.get("owner_id") != record.get("owner_id")
                 or str(record.get("run_id") or "") != str(run.get("run_id") or "")
@@ -7223,7 +7227,7 @@ class ConversationProvider:
                     or (not sealed and (session.get("model_id") != configured
                         or session.get("worker_id") != worker.get("worker_id")))
                     or worker.get("profile") != profile
-                    or worker.get("model") != native_model))):
+                    or worker.get("model") != worker_model))):
             raise HTTPException(status_code=502, detail="Native model selection identity is unavailable")
         if sealed:
             canonical = json.loads(record["response_json"])
