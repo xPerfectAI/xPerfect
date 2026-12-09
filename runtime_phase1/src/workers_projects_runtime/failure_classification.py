@@ -67,6 +67,9 @@ class FailureClassification:
     upstream_request_id: str = ""
     failure_status_source: str = "unavailable"
     failure_status_code: int | None = None
+    # The provider's own reset time for the limit that stopped the run (ISO, UTC), when its typed
+    # failure states one; "" otherwise. It closes the route until then, and is not stored on the run.
+    retry_at: str = ""
 
     def as_store_fields(self) -> dict[str, Any]:
         return {
@@ -1599,6 +1602,32 @@ def _latest_native_attempt(stdout: str, stderr: str) -> tuple[str, str]:
     # the first source consulted by the classifier.
     return "\n".join(lines[starts[-1] :]), stderr
 
+# The furthest ahead a provider's own reset time is believed, as for Codex's typed usage-limit reset.
+_PROVIDER_RESET_MAX_AHEAD_S = 400 * 86_400
+
+
+def _terminal_provider_reset_at(
+    terminal_result: dict[str, Any], *, now: datetime | None = None
+) -> str:
+    """The reset time the final native result states for the limit that rejected it, or "".
+
+    Claude Code gives it as ``api_error_params.rate_limit_info.resetsAt`` (epoch seconds) with the
+    status ``rejected``. Only that typed field of the trusted terminal result is read, never its
+    words. A time that has passed, or is more than 400 days ahead, is not a reset time.
+    """
+    params = terminal_result.get("api_error_params")
+    info = params.get("rate_limit_info") if isinstance(params, dict) else None
+    if not isinstance(info, dict) or info.get("status") != "rejected":
+        return ""
+    reset = info.get("resetsAt")
+    if not isinstance(reset, int) or isinstance(reset, bool):
+        return ""
+    current = (now or datetime.now(timezone.utc)).timestamp()
+    if not current < reset <= current + _PROVIDER_RESET_MAX_AHEAD_S:
+        return ""
+    return datetime.fromtimestamp(reset, tz=timezone.utc).isoformat()
+
+
 def _classify_terminal_native_provider_error(
     terminal_result: dict[str, Any],
     *,
@@ -1659,6 +1688,7 @@ def _classify_terminal_native_provider_error(
             diagnostic_summary=diagnostic_summary,
             structured=True,
             provider_event_source="provider_native",
+            retry_at=_terminal_provider_reset_at(terminal_result),
         )
     if 429 in statuses or codes & _STRUCTURED_RATE_LIMIT_CODES:
         return FailureClassification(
@@ -1674,6 +1704,7 @@ def _classify_terminal_native_provider_error(
             diagnostic_summary=diagnostic_summary,
             structured=True,
             provider_event_source="provider_native",
+            retry_at=_terminal_provider_reset_at(terminal_result),
         )
     if codes & _STRUCTURED_PROVIDER_MODEL_CODES:
         return _model_access_failure(diagnostic_summary)

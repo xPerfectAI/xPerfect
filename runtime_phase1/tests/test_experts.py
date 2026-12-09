@@ -352,6 +352,87 @@ def test_a_backup_the_runtime_cannot_honour_is_refused_at_save(app):
                                                          "backup": {"profile": "codex-cli"}}})
 
 
+def _each_ai_on_its_own_model(monkeypatch, experts):
+    """Each AI resolves to its own synthetic model, so a fallback can be told apart from the chat's own AI."""
+    def role_config(tenant, owner, role):
+        model = role.model or f"{role.profile}:synthetic"
+        return CoordinatorConfig(model=model, effort=role.effort or "high", routes=[
+            Route(id="default", profile=role.profile, model=model, effort="high", execution_mode="host")])
+    monkeypatch.setattr(experts, "_role_config", role_config)
+
+
+def test_a_chat_at_a_limit_falls_back_to_the_experts_current_talking_ai_then_its_backup(app, monkeypatch):
+    # 9 Dec: a chat started on Claude, whose Expert now talks on Codex with a Claude backup, had no fallback at all.
+    application, client = app
+    experts = application.state.experts
+    expert = create_expert(client, team={**SPEC["team"], "talk": {"profile": "codex-cli", "effort": "low",
+                                                                  "backup": {"profile": "claude-code"}}})
+    owner = scalar(application, "SELECT owner_id FROM workspace_templates WHERE template_id=?", expert["template_id"])
+    _each_ai_on_its_own_model(monkeypatch, experts)
+
+    def chat_on(model, expert=expert, **scope):
+        route = Route(id="default", profile=model.split(":")[0], model=model, effort="high", execution_mode="host")
+        return CoordinatorConfig(model=model, effort="high", scope=scope or {}, routes=[route],
+                                 expert=ExpertBinding(lineage_id=expert["lineage_id"], role="speaker"))
+
+    # A chat started on Claude keeps Claude; at a limit it falls back to the Expert's current talking AI.
+    assert experts.fallback("local", owner, chat_on("claude-code:synthetic")) == ("codex-cli:synthetic", "low")
+    # A chat already on that AI falls back to its backup.
+    assert experts.fallback("local", owner, chat_on("codex-cli:synthetic")) == ("claude-code:synthetic", "high")
+    # The armed fallback cannot switch the account: a chat on a named account gets only the declared backup.
+    assert experts.fallback("local", owner, chat_on("claude-code:synthetic", connection_id="acct-synthetic")) is None
+    # A talking AI that cannot be used leaves its backup.
+    real = experts._role_config
+
+    def codex_unavailable(tenant, owner_id, role):
+        if role.profile == "codex-cli":
+            raise ExpertError("synthetic unavailable AI")
+        return real(tenant, owner_id, role)
+
+    monkeypatch.setattr(experts, "_role_config", codex_unavailable)
+    assert experts.fallback("local", owner, chat_on("codex-cli:older-synthetic")) == ("claude-code:synthetic", "high")
+    monkeypatch.setattr(experts, "_role_config", real)
+    # Another AI comes first: a Claude Opus chat whose Expert now talks on Claude Haiku with a Codex backup gets
+    # Codex, as the limit on Claude usually holds Haiku too. Only without another AI is another model used.
+    haiku = create_expert(client, team={**SPEC["team"], "talk": {"profile": "claude-code", "model": "claude-code:haiku",
+                                                                 "effort": "low", "backup": {"profile": "codex-cli"}}})
+    assert experts.fallback("local", owner, chat_on("claude-code:opus", expert=haiku)) == ("codex-cli:synthetic", "high")
+    alone = create_expert(client, team={**SPEC["team"], "talk": {"profile": "claude-code", "model": "claude-code:haiku",
+                                                                 "effort": "low"}})
+    assert experts.fallback("local", owner, chat_on("claude-code:opus", expert=alone)) == ("claude-code:haiku", "low")
+
+
+def test_a_chat_on_the_experts_only_talking_ai_has_no_fallback(app, monkeypatch):
+    application, client = app
+    experts = application.state.experts
+    expert = create_expert(client, team={**SPEC["team"], "talk": {"profile": "codex-cli", "effort": "low"}})
+    owner = scalar(application, "SELECT owner_id FROM workspace_templates WHERE template_id=?", expert["template_id"])
+    _each_ai_on_its_own_model(monkeypatch, experts)
+    chat = CoordinatorConfig(model="codex-cli:synthetic", effort="high",
+                             expert=ExpertBinding(lineage_id=expert["lineage_id"], role="speaker"))
+    assert experts.fallback("local", owner, chat) is None
+
+
+def test_a_job_falls_back_to_its_coordinators_backup_only(app, monkeypatch):
+    application, client = app
+    experts = application.state.experts
+    expert = create_expert(client, team={**SPEC["team"],
+                                         "talk": {"profile": "codex-cli", "effort": "low", "backup": {"profile": "claude-code"}},
+                                         "coordinate": {"profile": "claude-code", "backup": {"profile": "codex-cli"}}})
+    chat = client.post(f"/v1/experts/{expert['template_id']}/chat").json()
+    owner = scalar(application, "SELECT owner_id FROM expert_conversations")
+    job = experts.hand_off("local", owner, chat["conversation_id"], goal="Synthetic job", idempotency_key="k1")
+    _each_ai_on_its_own_model(monkeypatch, experts)
+
+    def job_on(model):
+        return CoordinatorConfig(model=model, effort="high", expert=ExpertBinding(
+            lineage_id=expert["lineage_id"], role="job", job_id=job["job_id"]))
+
+    assert experts.fallback("local", owner, job_on("claude-code:synthetic")) == ("codex-cli:synthetic", "high")
+    # Never the talking AI or its backup: a job already on its backup's AI has no other.
+    assert experts.fallback("local", owner, job_on("codex-cli:synthetic")) is None
+
+
 def test_the_owner_sees_a_backup_take_over_and_a_limit_without_one(app):
     application, client = app
     expert = create_expert(client)
