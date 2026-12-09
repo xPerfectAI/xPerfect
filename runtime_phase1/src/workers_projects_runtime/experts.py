@@ -544,10 +544,13 @@ class ExpertService:
         return effort if effort and effort in tuple(getattr(model, "effort_choices", ()) or ()) else config.effort
 
     def fallback(self, tenant: str, owner: str, config: CoordinatorConfig) -> tuple[str, str] | None:
-        """The declared backup for this turn, reusing the conversation's armed fallback.
+        """The fallback for this turn, reusing the conversation's armed fallback.
 
         The provider switches to it only before the reply starts, while the main route is in a
-        quota or rate-limit cool-down. Work that has started is never moved by this.
+        quota or rate-limit cool-down. Work that has started is never moved by this. A chat keeps
+        the AI it started with; its fallback is the Expert's current talking AI, then that AI's
+        backup: the first on another AI than the chat's own, otherwise the first on another model.
+        A job falls back to its coordinator's backup.
         """
         binding = config.expert
         if binding is None:
@@ -555,19 +558,33 @@ class ExpertService:
         try:
             if binding.role == "speaker":
                 role = self.spec(self.latest(tenant, owner, binding.lineage_id)).team.talk
+                # The armed fallback cannot switch the account yet, so the talking AI stands in only
+                # when it and the chat both use this computer's own sign-in.
+                candidates = [role] if not (role.account_id or config.scope.connection_id) else []
             else:
                 job = self._job(binding.job_id)
                 template = (self._templates.get_workspace_template(template_id=job["template_id"], tenant_id=tenant,
                                                                    owner_id=owner)
                             or self.latest(tenant, owner, binding.lineage_id))
                 role = self.spec(template).team.coordinate
-            if role.backup is None:
-                return None
-            backup = self._role_config(tenant, owner, ExpertRole(profile=role.backup.profile,
-                                                                 account_id=role.backup.account_id))
-        except Exception:  # An unavailable backup leaves the main route as the only one.
+                candidates = []
+            if role.backup is not None:
+                candidates.append(ExpertRole(profile=role.backup.profile, account_id=role.backup.account_id))
+        except Exception:  # An Expert or job that cannot be read leaves the main route as the only one.
             return None
-        return (backup.model, backup.effort) if backup.model != config.model else None
+        usable: list[tuple[str, CoordinatorConfig]] = []
+        for candidate in candidates:
+            try:
+                chosen = self._role_config(tenant, owner, candidate)
+            except Exception:  # An unavailable one is passed over; with none left the main route is the only one.
+                continue
+            if chosen.model != config.model:
+                usable.append((candidate.profile, chosen))
+        # Another AI comes first: a limit on the chat's own AI usually holds its other models too.
+        own_ai = config.routes[0].profile if config.routes else ""
+        chosen = next((chosen for profile, chosen in usable if profile != own_ai), None) or (
+            usable[0][1] if usable else None)
+        return (chosen.model, chosen.effort) if chosen is not None else None
 
     def _speaker_config(self, tenant: str, owner: str, template: dict, binding: ExpertBinding) -> CoordinatorConfig:
         spec = self.spec(template)

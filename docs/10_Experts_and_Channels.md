@@ -326,10 +326,12 @@ of these requirements before the person meets it, and does the steps Microsoft l
   its job at once instead of waiting for the next pass over every conversation.
 - A backup is another AI on this computer's sign-in. It is the conversation's armed fallback: the
   provider switches to it only before the reply starts, while the main route is in a quota or
-  rate-limit cool-down. The owner sees each switch, and each reply a limit stopped with no backup,
-  under Recent on Activity. Saving a backup the runtime cannot honour is refused: the same AI on a
-  second account, or a main or backup on a connected account (the armed fallback switches the AI,
-  not the account).
+  rate-limit cool-down. A chat keeps the AI it started with: when that AI is at a limit it falls
+  back to the Expert's current talking AI, then that AI's backup (another AI first, then another
+  model of the same AI), for as long as the provider says the limit lasts. The owner sees each switch, and each reply a limit
+  stopped with no backup, under Recent on Activity. Saving a backup the runtime cannot honour is
+  refused: the same AI on a second account, or a main or backup on a connected account (the armed
+  fallback switches the AI, not the account).
 - A message delivered twice by a channel makes one turn. An outgoing message with an unknown outcome
   is never resent by itself.
 - Backups, restores and upgrades review the Expert and channel tables like the other optional
@@ -342,7 +344,9 @@ of these requirements before the person meets it, and does the steps Microsoft l
   On a running install only Claude Code Workers on this computer have been seen using them; the
   Codex and container paths are covered by tests only.
 - A conversation's AI and account are fixed when it starts; instructions, effort and Ask me first
-  follow the newest version at each turn.
+  follow the newest version at each turn. When its AI is at a limit, the chat falls back to the
+  Expert's current talking AI, then that AI's backup, until the reset time the provider gave (on
+  this computer's sign-in only; without a stated reset time the route cools for a few minutes).
 - This computer's existing Claude sign-in runs up to the per-account limit of Workers at once; any
   other account runs one Worker at a time, so parallel Workers there need several AI types or accounts.
   On one computer the host's Worker slots per AI tool come first (`WPR_HOST_MISSION_SLOTS_PER_CLI`,

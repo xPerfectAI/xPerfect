@@ -4843,6 +4843,59 @@ def test_runtime_owned_codex_evidence_opens_exact_provider_circuit(tmp_path, mon
     assert recorded["cooldown_until"] == reset_at.replace(microsecond=0).isoformat()
 
 
+def test_claude_code_usage_limit_closes_its_route_until_the_providers_own_reset(tmp_path):
+    """9 Dec: a Claude Code weekly limit closed its route for 5 minutes, so its fallback covered only those minutes.
+
+    The reset time is read from the typed rate_limit_info of the CLI's final result; without one, or with a time
+    that has passed or is absurdly far, the route keeps the default cool-down.
+    """
+    store = Store(str(tmp_path / "provider-claude-reset.sqlite3"))
+    project = store.create_project("owner-a", "Project claude-reset", "Goal claude-reset", "claude-code",
+                                   tenant_id="tenant-a")
+    runtime = ProfiledWorkerRuntime(base_dir=str(tmp_path / "runtime"))
+    service = WorkersProjectsService(store, runtime, reconcile_on_startup=False)
+    now = datetime.now(timezone.utc)
+    reset_at = (now + timedelta(days=3)).replace(microsecond=0)
+
+    def limited(name, rate_limit_info):
+        # Each case is its own route (its own model), so one cool-down never hides another.
+        worker = store.create_worker(
+            project_id=project["project_id"], owner_id="owner-a", name=f"Worker {name}", role="worker",
+            profile="claude-code", backend="claude-code", runtime="claude-code", model=f"synthetic-{name}",
+            execution_mode="host", tenant_id="tenant-a")
+        run = store.create_run(worker["worker_id"], project["project_id"], f"Instruction {name}")
+        result = {"type": "result", "subtype": "success", "is_error": True, "api_error_status": 429,
+                  "api_error": "usage_limit_reached", "result": "Synthetic limit text"}
+        if rate_limit_info is not None:
+            result["api_error_params"] = {"rate_limit_info": rate_limit_info}
+        source = runtime.host_claude._provider_process_exit_error_for_run(
+            worker=worker, run_id=str(run["run_id"]), exit_code=1, stdout=json.dumps(result), stderr="",
+            message="claude-code exited with code 1")
+        fields = classify_runtime_error(source, runtime_name="claude-code").as_store_fields()
+        return service._record_provider_route_failure(worker, run, fields, source)
+
+    def info(resets_at, status="rejected"):
+        return {"status": status, "resetsAt": int(resets_at.timestamp()), "rateLimitType": "seven_day",
+                "overageStatus": "rejected"}
+
+    try:
+        exact = limited("exact", info(reset_at))
+        unstated = limited("unstated", None)
+        passed = limited("passed", info(now - timedelta(hours=1)))
+        absurd = limited("absurd", info(now + timedelta(days=5 * 365)))
+        allowed = limited("allowed", info(reset_at, status="allowed"))
+    finally:
+        service.shutdown()
+
+    assert exact["failure_class"] == "provider_rate_limited"
+    assert exact["cooldown_source"] == "provider_exact"
+    assert exact["cooldown_until"] == reset_at.isoformat()
+    for row in (unstated, passed, absurd, allowed):
+        assert row["failure_class"] == "provider_rate_limited"
+        assert row["cooldown_source"] == "default"
+        assert datetime.fromisoformat(row["cooldown_until"]) <= datetime.now(timezone.utc) + timedelta(hours=1)
+
+
 def test_generic_process_exit_cannot_mutate_provider_health(tmp_path):
     store = Store(str(tmp_path / "provider-process-exit.sqlite3"))
     _project, worker, run = _active_worker_and_run(

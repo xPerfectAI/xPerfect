@@ -4076,7 +4076,7 @@ class BaseCliWorkerRuntime:
                 "version": 1,
                 "failure_class": classification.failure_class,
                 "failure_structured": True,
-                "retry_at": "",
+                "retry_at": classification.retry_at,
                 "retry_after_s": classification.retry_after_s,
                 "evidence_kind": classification.provider_event_source,
                 "evidence_id": hashlib.sha256(
@@ -6202,7 +6202,7 @@ class BaseCliWorkerRuntime:
             "version": 1,
             "failure_class": classification.failure_class,
             "failure_structured": True,
-            "retry_at": "",
+            "retry_at": classification.retry_at,
             "retry_after_s": classification.retry_after_s,
             "evidence_kind": classification.provider_event_source,
             "evidence_id": hashlib.sha256(evidence_material.encode("utf-8")).hexdigest(),
