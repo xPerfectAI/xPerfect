@@ -34,6 +34,8 @@
 .conversation-body .composer-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .conversation-body #send { min-width: 84px; border-color: var(--button-bg); color: var(--button-text); background: var(--button-bg); font-weight: 600; }
 .conversation-body #send:hover { filter: brightness(1.06); }
+.conversation-body .message.person { align-self: flex-start; max-width: 90%; padding: 16px 20px; border-radius: 16px 16px 16px 4px; background: var(--panel-strong); }
+.conversation-body #note-hint { margin: 8px 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .conversation-body #status { margin: 12px 0; min-height: 24px; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .conversation-body #work { position: sticky; top: 24px; width: 310px; max-height: calc(100dvh - 100px); flex-shrink: 0; overflow: auto; padding-left: 26px; border-left: 1px solid var(--line); }
 .conversation-body h2 { margin-top: 0; font-size: 16px; font-weight: 650; }

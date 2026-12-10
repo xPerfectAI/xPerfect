@@ -17,7 +17,7 @@ from fastapi import HTTPException, Request
 from pydantic import Field, field_validator
 
 from .coordinator import _RESULT_RETRY_BLOCKERS, StrictModel
-from .experts import ExpertService
+from .experts import OWNER_TURN_PREFIX, ExpertService
 
 Status = Literal["waiting_for_you", "working", "answered", "done", "stopped", "failed"]
 PREVIEW_LIMIT = 140
@@ -160,8 +160,12 @@ class ActivityLines:
                 COALESCE(e.lineage_id,'') AS subject_id, COALESCE(n.name,'') AS subject_name,
                 COALESCE(n.template_id,'') AS template_id, '' AS ai,
                 CASE WHEN COALESCE(e.binding_id,'')<>'' THEN COALESCE(i.channel_kind, b2.kind, '') ELSE 'chat' END AS channel_kind,
-                CASE WHEN COALESCE(e.binding_id,'')<>'' THEN COALESCE(i.person_json, e.sender_json) ELSE '' END AS person_json,
-                CASE WHEN COALESCE(e.binding_id,'')<>'' THEN 0 ELSE 1 END AS you,
+                CASE WHEN COALESCE(e.binding_id,'')<>'' AND substr(t.turn_id,1,{len(OWNER_TURN_PREFIX)})<>'{OWNER_TURN_PREFIX}'
+                  AND substr(COALESCE(t.retry_of_turn_id,''),1,{len(OWNER_TURN_PREFIX)})<>'{OWNER_TURN_PREFIX}'
+                  THEN COALESCE(i.person_json, e.sender_json) ELSE '' END AS person_json,
+                CASE WHEN COALESCE(e.binding_id,'')<>'' AND substr(t.turn_id,1,{len(OWNER_TURN_PREFIX)})<>'{OWNER_TURN_PREFIX}'
+                  AND substr(COALESCE(t.retry_of_turn_id,''),1,{len(OWNER_TURN_PREFIX)})<>'{OWNER_TURN_PREFIX}'
+                  THEN 0 ELSE 1 END AS you,
                 CASE WHEN {has_text} THEN json_extract(i.message_json,'$.text') ELSE t.message END AS words,
                 CASE WHEN COALESCE(e.binding_id,'')<>'' AND NOT {has_text} THEN 1 ELSE 0 END AS framed,
                 CASE

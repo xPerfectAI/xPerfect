@@ -341,8 +341,10 @@ export function initNeedsYou({ request = libraryRequest, mount = null, tab = nul
     section.append(head);
     for (const item of showAll ? items : items.slice(0, FIRST_CARDS)) {
       const card = node('article', 'needs-you-card'); card.dataset.review = item.review_id;
-      card.append(node('p', 'needs-you-from', `${item.from.name || 'Someone'} · ${item.channel || 'Chat'} · ${age(item.created_at)} · ${item.expert}`));
-      if (item.asked) card.append(node('p', 'needs-you-asked', `Asked: “${item.asked}”`));
+      // What the owner's own note led to: the owner asked, and the person sees nothing until Approve.
+      const mine = Boolean(item.asked_by_owner);
+      card.append(node('p', 'needs-you-from', `${mine ? 'For ' : ''}${item.from.name || 'Someone'} · ${item.channel || 'Chat'} · ${age(item.created_at)} · ${item.expert}`));
+      if (item.asked) card.append(node('p', 'needs-you-asked', mine ? `Your note: “${item.asked}”` : `Asked: “${item.asked}”`));
       if (item.reason) card.append(node('p', 'needs-you-reason', `Why it asks: ${item.reason}`));
       const what = item.kind === 'reply' ? `Will send: ${item.payload.text}` : `Will start a job: ${item.payload.goal}`;
       card.append(node('p', 'needs-you-what', what));

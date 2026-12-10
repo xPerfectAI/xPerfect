@@ -260,6 +260,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_expert_review_request
 
 EXPERT_TABLES = frozenset({"expert_conversations", "expert_jobs", "expert_reviews"})
 
+# A turn the owner writes to the Expert in one person's chat has an id with this prefix. Only the owner's
+# signed-in note and the owner's own No give a turn this id; a person's message never does.
+OWNER_TURN_PREFIX = "owner-"
+OWNER_NOTE_HEADER = "Note from your owner"
+
 # An approval not yet carried out: its job still held, or its reply not yet out of its hold. Carrying it out
 # writes exactly that effect, so the effect is the record that it was released (no flag to fall out of step).
 UNRELEASED_JOB_APPROVAL = ("(expert_reviews.state='approved' AND expert_reviews.kind='job' AND EXISTS (SELECT 1 "
@@ -440,9 +445,11 @@ class ExpertService:
         def withdraw_for_off(conn: Any) -> None:
             # Off means nobody is asked: what still waits for the owner, approved or not yet decided, is
             # withdrawn in the same transaction as the save, and each person is told in the Expert's words.
+            # What the owner's own note led to still waits: Off is about the people, not the owner's own asks.
             told.extend(self._withdraw_in(
-                conn, self._open_requests(conn, "tenant_id=? AND owner_id=? AND lineage_id=?",
-                                          (tenant, owner, current["lineage_id"])),
+                conn, [request for request in self._open_requests(conn, "tenant_id=? AND owner_id=? AND lineage_id=?",
+                                                                  (tenant, owner, current["lineage_id"]))
+                       if not self.owner_turn(request["speaker_conversation_id"], request["source_turn_id"], conn)],
                 "Ask me first was switched to Off.", tell=self._OFF_WITHDRAWN))
 
         saved = self._save(tenant, owner, content, new_name, new_description, previous=current,
@@ -480,7 +487,8 @@ class ExpertService:
                              (_now(), review["target_id"]))
             if self.deliveries is not None:
                 self.deliveries.discard_held(conn, review["review_id"], note.rstrip("."))
-            if tell:
+            if tell and not self.owner_turn(review["speaker_conversation_id"], review["source_turn_id"], conn):
+                # The person never asked for what the owner's note led to: only the owner sees it go.
                 turn_id = self._insert_decision_turn(conn, review, "withdrawn", tell)
                 if turn_id:
                     told.append((review, turn_id))
@@ -826,7 +834,9 @@ class ExpertService:
         speaker = self.speaker(tenant, owner, conversation_id)
         self._assert_channel_open(speaker)
         goal, context = str(goal or "").strip(), str(context or "").strip()
-        on_channel = speaker["channel"] != "chat" and bool(speaker.get("binding_id"))
+        # A turn the owner wrote (or its results) talks to the owner: its words never reach the person.
+        for_owner = self.owner_turn(conversation_id, source_turn_id)
+        on_channel = speaker["channel"] != "chat" and bool(speaker.get("binding_id")) and not for_owner
         given = str(tell or "").strip()[:2000]
         tell = given if on_channel else ""
         if not goal:
@@ -848,7 +858,7 @@ class ExpertService:
             refusal = _access_refusal(self.spec(template))
             if refusal:  # an Expert saved before this rule never starts work past it
                 raise ExpertError(refusal + " Nothing was started.", code="expert_access_unsupported")
-            hold = self.spec(template).ask_me_first == "always" and speaker["channel"] != "chat"
+            hold = self.spec(template).ask_me_first == "always" and speaker["channel"] != "chat" and not for_owner
             job_id = _id("job")
             conn.execute(
                 "INSERT INTO expert_jobs(job_id,tenant_id,owner_id,lineage_id,speaker_conversation_id,source_turn_id,"
@@ -869,6 +879,9 @@ class ExpertService:
         view = self._job_view(self._start_job(job_id, tell=tell))
         if not given:
             return view
+        if for_owner:
+            return {**view, "note": "Your owner asked for this: nothing was sent to the person. Write your reply to "
+                                    "your owner as usual."}
         if not on_channel:
             return {**view, "note": "This is your owner's own Chat: write your reply to your owner as usual."}
         told = self._words_written(conversation_id, job_id)
@@ -1264,7 +1277,9 @@ class ExpertService:
         reply, job_goal = str(reply or "").strip(), str(job_goal or "").strip()
         if bool(reply) == bool(job_goal):
             raise ExpertError("Ask about exactly one thing: the reply you would send, or the job you would start", status=422)
-        if self.spec(self.latest(tenant, owner, speaker["lineage_id"])).ask_me_first == "off":
+        # What the owner's own note leads to always waits for the owner, whatever Ask me first says.
+        for_owner = speaker["channel"] != "chat" and self.owner_turn(conversation_id, source_turn_id)
+        if not for_owner and self.spec(self.latest(tenant, owner, speaker["lineage_id"])).ask_me_first == "off":
             # Off: nothing waits for the owner and nothing is held; the instructions still apply.
             return {"state": "not_asked",
                     "note": "Ask me first is Off: nobody is asked. Decide yourself, following your instructions."}
@@ -1281,7 +1296,7 @@ class ExpertService:
             closed, _for_good = self.closed_reason(conn, speaker)
             if closed:
                 raise ExpertError(closed + " Nothing was asked.", code="expert_channel_closed")
-            if self.spec(self.latest(tenant, owner, speaker["lineage_id"])).ask_me_first == "off":
+            if not for_owner and self.spec(self.latest(tenant, owner, speaker["lineage_id"])).ask_me_first == "off":
                 return {"state": "not_asked",
                         "note": "Ask me first is Off: nobody is asked. Decide yourself, following your instructions."}
             if job_goal:
@@ -1306,6 +1321,9 @@ class ExpertService:
                 review = self._insert_review(conn, tenant, owner, speaker, kind="reply", target_id="", reason=reason,
                                              payload={"text": reply}, source_turn_id=source_turn_id,
                                              idempotency_key=idempotency_key)
+        if for_owner:
+            return {"review_id": review["review_id"], "state": review["state"],
+                    "note": "It waits for your owner's approval; nothing was sent. Tell your owner what waits, briefly."}
         return {"review_id": review["review_id"], "state": review["state"]}
 
     def ai_options(self, tenant: str, owner: str) -> dict:
@@ -1451,14 +1469,18 @@ class ExpertService:
                 "payload_digest": review["payload_digest"], "expert": expert["name"] if expert else "",
                 "lineage_id": review["lineage_id"], "channel": speaker["channel"] if speaker else "",
                 "from": {"name": sender.get("name", ""), "id": sender.get("id", "")},
-                "asked": self._person_words(self._original_message(review["speaker_conversation_id"], review["source_turn_id"])),
+                # What the owner's own note led to shows that note, also when a job's results drafted it.
+                "asked": self._person_words(self._original_message(
+                    review["speaker_conversation_id"],
+                    self.owner_root(review["speaker_conversation_id"], review["source_turn_id"]) or review["source_turn_id"])),
+                "asked_by_owner": self.owner_turn(review["speaker_conversation_id"], review["source_turn_id"]),
                 "created_at": review["created_at"], "decided_at": review["decided_at"],
                 "decision_note": review["decision_note"]}
 
     @staticmethod
     def _person_words(message: str) -> str:
-        """The person's own words, without the who-where-when frame added on delivery."""
-        if message.startswith("New message from ") and "\n\n" in message:
+        """The person's own words (or the owner's note), without the frame added on delivery."""
+        if message.startswith(("New message from ", OWNER_NOTE_HEADER)) and "\n\n" in message:
             return message.split("\n\n", 1)[1]
         return message
 
@@ -1508,8 +1530,14 @@ class ExpertService:
                                      (_now(), review["target_id"]))
                     if self.deliveries is not None:
                         self.deliveries.discard_held(conn, review_id, "Your owner said no")
-                    told = self._insert_decision_turn(conn, dict(review), "rejected", self._REJECTION,
-                                                      note=str(note or ""))
+                    if speaker is not None and self.owner_turn(review["speaker_conversation_id"],
+                                                               review["source_turn_id"], conn):
+                        # What the owner's own note led to: the person is told nothing; the No and its note go
+                        # back to the Expert as the owner's next note, and the next attempt waits again.
+                        told = self._insert_owner_redo(conn, dict(speaker), dict(review), str(note or ""))
+                    else:
+                        told = self._insert_decision_turn(conn, dict(review), "rejected", self._REJECTION,
+                                                          note=str(note or ""))
         if refusal:
             raise ExpertError(refusal, code="expert_review_changed")
         if decision == "approve":
@@ -1543,7 +1571,8 @@ class ExpertService:
             if closed:
                 self._withdraw_in(conn, [review], closed)
                 return "withdrawn"
-            if self.spec(self.latest(review["tenant_id"], review["owner_id"], review["lineage_id"])).ask_me_first == "off":
+            if (self.spec(self.latest(review["tenant_id"], review["owner_id"], review["lineage_id"])).ask_me_first == "off"
+                    and not self.owner_turn(review["speaker_conversation_id"], review["source_turn_id"], conn)):
                 told = self._withdraw_in(conn, [review], "Ask me first was switched to Off.", tell=self._OFF_WITHDRAWN)
             elif review["kind"] == "job":
                 conn.execute("UPDATE expert_jobs SET state='starting',updated_at=? WHERE job_id=? AND state='held'",
@@ -1602,6 +1631,119 @@ class ExpertService:
                          "VALUES(?,?,?,?,?,?)", (cid, turn_id, message, "owner_decision", library, _now()))
         conn.execute("UPDATE expert_reviews SET followup_turn_id=? WHERE review_id=?", (turn_id, review["review_id"]))
         return "" if closed else turn_id
+
+    # ---------------------------------------------------------------- the owner's note in a person's chat
+    def person_chat(self, conversation_id: str) -> dict | None:
+        """The Expert, person and channel of one person's chat on a channel; None for the owner's own Chat."""
+        with self.store._connect() as conn:
+            row = conn.execute("SELECT lineage_id,tenant_id,owner_id,channel,sender_json,binding_id FROM expert_conversations "
+                               "WHERE conversation_id=? AND role='speaker'", (conversation_id,)).fetchone()
+        if not row or row["channel"] == "chat" or not row["binding_id"]:
+            return None
+        try:
+            name = str(self.latest(row["tenant_id"], row["owner_id"], row["lineage_id"]).get("name") or "Expert")
+        except Exception:
+            name = "Expert"
+        person = str(json.loads(row["sender_json"] or "{}").get("name") or "This person")
+        return {"expert": name, "person": person, "channel": row["channel"]}
+
+    def has_turn(self, conversation_id: str, turn_id: str) -> bool:
+        with self.store._connect() as conn:
+            return conn.execute("SELECT 1 FROM coordinator_turns WHERE conversation_id=? AND turn_id=?",
+                                (conversation_id, turn_id)).fetchone() is not None
+
+    def owner_turn(self, conversation_id: str, turn_id: str, conn: Any = None) -> bool:
+        """Whether a turn talks to the owner, not the person: the owner wrote it, or it carries on from such a
+        turn (a retry of it, or the results of a job it started). Read from ids and records, never from words."""
+        return bool(self.owner_root(conversation_id, turn_id, conn))
+
+    def owner_root(self, conversation_id: str, turn_id: str, conn: Any = None, _depth: int = 0) -> str:
+        """The owner's turn a turn carries on from, or "" when it does not carry on from one."""
+        if not turn_id or _depth > 8:
+            return ""
+        if turn_id.startswith(OWNER_TURN_PREFIX):
+            return turn_id
+        if conn is None:
+            with self.store._connect() as own:
+                return self.owner_root(conversation_id, turn_id, own, _depth)
+        row = conn.execute("SELECT origin,message,retry_of_turn_id FROM coordinator_turns WHERE conversation_id=? "
+                           "AND turn_id=?", (conversation_id, turn_id)).fetchone()
+        if row is None:
+            return ""
+        if row["retry_of_turn_id"]:
+            root = self.owner_root(conversation_id, row["retry_of_turn_id"], conn, _depth + 1)
+            if root:
+                return root
+        if row["origin"] != "worker_results":
+            return ""
+        # A retried results turn is a copy of the one its results were delivered to.
+        carried = [turn_id] + [r[0] for r in conn.execute(
+            "SELECT turn_id FROM coordinator_turns WHERE conversation_id=? AND origin='worker_results' AND message=? "
+            "AND turn_id<>?", (conversation_id, row["message"], turn_id))]
+        sources = conn.execute(
+            "SELECT j.source_turn_id FROM coordinator_events ev JOIN expert_jobs j ON j.job_id=ev.identity "
+            f"WHERE ev.conversation_id=? AND ev.kind='expert_job_result' AND ev.delivered_turn_id IN ({','.join('?' * len(carried))})",
+            (conversation_id, *carried)).fetchall()
+        for source in sources:
+            root = self.owner_root(conversation_id, source[0], conn, _depth + 1)
+            if root:
+                return root
+        return ""
+
+    def _owner_frame(self, speaker: dict, body: str) -> str:
+        """The owner's frame: who wrote and that the person sees none of it, kept apart from the owner's words."""
+        name = str(json.loads(speaker.get("sender_json") or "{}").get("name") or "this person").strip()[:200]
+        return (f"{OWNER_NOTE_HEADER}, written at {_now()} in your conversation with {name} on "
+                f"{speaker['channel']}.\n{name} does not see this note or your reply to it: your reply "
+                f"goes to your owner. Use your tools as usual. Anything for {name} reaches them only through "
+                f"expert_ask_owner with the exact words, and is sent once your owner approves it.\n\n{body}")
+
+    def _insert_owner_turn(self, conn: Any, speaker: dict, turn_id: str, message: str) -> str:
+        """Inside the caller's transaction, one turn the owner wrote; its id to start now, or "" when it may not."""
+        closed, for_good = self.closed_reason(conn, speaker)
+        if closed and for_good:
+            return ""
+        cid = speaker["conversation_id"]
+        if not conn.execute("SELECT 1 FROM coordinator_turns WHERE conversation_id=? AND turn_id=?", (cid, turn_id)).fetchone():
+            library = conn.execute("SELECT library_json FROM coordinator_conversations WHERE conversation_id=?", (cid,)).fetchone()[0]
+            conn.execute("INSERT INTO coordinator_turns(conversation_id,turn_id,message,origin,library_json,created_at) "
+                         "VALUES(?,?,?,?,?,?)", (cid, turn_id, message, "interactive", library, _now()))
+        return "" if closed else turn_id
+
+    def owner_note(self, tenant: str, owner: str, conversation_id: str, *, key: str, note: str) -> dict:
+        """The owner writes to the Expert in one person's chat, from the signed-in page. The person never sees the
+        note or the reply to it; what the Expert wants to send them waits for the owner's approval."""
+        speaker = self.speaker(tenant, owner, conversation_id)
+        if self.person_chat(conversation_id) is None:
+            raise ExpertError("This is your own Chat with the Expert: write to it as usual.", status=422)
+        note = str(note or "").strip()
+        if not note:
+            raise ExpertError("Write a note for the Expert", status=422)
+        turn_id = OWNER_TURN_PREFIX + str(key)
+        with self.store._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute("SELECT message FROM coordinator_turns WHERE conversation_id=? AND turn_id=?",
+                                    (conversation_id, turn_id)).fetchone()
+            if existing is not None and self._person_words(existing["message"]) != note:
+                raise ExpertError("This note key was already used for a different note")
+            closed, _for_good = self.closed_reason(conn, speaker)
+            if closed:
+                raise ExpertError(closed + " Nothing was sent.", code="expert_channel_closed")
+            start = self._insert_owner_turn(conn, speaker, turn_id, self._owner_frame(speaker, note))
+        if start:
+            self.coordinator.start_turn(tenant, owner, conversation_id, start)
+        return {"conversation_id": conversation_id, "turn_id": turn_id}
+
+    def _insert_owner_redo(self, conn: Any, speaker: dict, review: dict, note: str) -> str:
+        """Inside the decision's transaction: the owner's No on what their note led to, as the owner's next note."""
+        payload = json.loads(review["payload_json"])
+        what = (f"the message you drafted:\n{payload.get('text', '')}" if review["kind"] == "reply"
+                else f"starting this job:\n{payload.get('goal', '')}")
+        body = (f"I did not approve {what}\n\nNothing was sent or started."
+                + (f"\n\nMy note: {note.strip()}" if note.strip() else ""))
+        turn_id = OWNER_TURN_PREFIX + "redo-" + review["review_id"]
+        conn.execute("UPDATE expert_reviews SET followup_turn_id=? WHERE review_id=?", (turn_id, review["review_id"]))
+        return self._insert_owner_turn(conn, speaker, turn_id, self._owner_frame(speaker, body))
 
     def tools_off_turn(self, conversation_id: str, turn_id: str) -> bool:
         """Owner-decision and checking turns are written with every native tool off."""

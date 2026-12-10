@@ -3873,6 +3873,12 @@ def create_app(runtime_client: RuntimeClient | None = None) -> FastAPI:
         return _expert_forward(request, "POST", "/v1/expert-reviews/" + _recurring_path_id(review_id, "request id") + "/decision",
                                payload, human_confirmation=True)
 
+    @app.post("/api/expert-conversations/{conversation_id}/notes")
+    def expert_owner_note(request: Request, conversation_id: str, payload: dict = Body(...)):
+        # The owner's note to the Expert in one person's chat: only this signed-in browser session writes it.
+        return _expert_forward(request, "POST", "/v1/expert-conversations/" + _recurring_path_id(conversation_id, "conversation id")
+                               + "/notes", payload, human_confirmation=True)
+
     def _activity_forward(request, method, path, body=None):
         # The filters travel in the body, so a phrase searched for never sits in an address.
         try:

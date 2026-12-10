@@ -3620,3 +3620,213 @@ def test_the_page_is_told_where_and_whether_a_worker_needs_a_connected_account(a
     accounts[1]["is_default"] = True
     found = {item["profile"]: item["worker_account"] for item in client.get("/v1/expert-ai-options").json()["items"]}
     assert found.get("grok-build", "one") == "one"
+
+
+def test_the_owners_note_in_a_persons_chat_reaches_the_person_only_through_an_approval(app):
+    """The owner writes to the Expert in one person's chat. Nothing of that note, the job it starts, the job's
+    results or a No reaches the person; only what the owner approves is sent, on Off too."""
+    application, client = app
+    expert = create_expert(client, ask_me_first="auto")
+    channel = connected_channel(application, client, expert)
+    experts, channels = application.state.experts, application.state.channels
+    accepted = client.post(f"/v1/channels/{channel['binding_id']}/inbound", json=message("act-1")).json()
+    cid = accepted["conversation_id"]
+    finish_turn(application, cid, accepted["turn_id"], "SYNTHETIC-FIRST-ANSWER")
+    channels.reconcile_once()
+    claim = f"/v1/channels/{channel['binding_id']}/deliveries/claim"
+    assert [d["text"] for d in client.post(claim).json()["items"]] == ["SYNTHETIC-FIRST-ANSWER"]
+    owner = scalar(application, "SELECT owner_id FROM expert_conversations")
+
+    # Only the signed-in owner page writes a note; a runtime token is refused.
+    refused = client.post(f"/v1/expert-conversations/{cid}/notes", json={"idempotency_key": "n1", "message": "Hi"})
+    assert refused.status_code == 403
+    note = experts.owner_note("local", owner, cid, key="n1", note="Apologise to them and check the answer first.")
+    turn = note["turn_id"]
+    assert turn == "owner-n1"
+    framed = scalar(application, "SELECT message FROM coordinator_turns WHERE conversation_id=? AND turn_id=?", cid, turn)
+    assert framed.startswith("Note from your owner") and "Synthetic Person does not see this note" in framed
+    assert experts._person_words(framed) == "Apologise to them and check the answer first."
+    assert experts.owner_note("local", owner, cid, key="n1", note="Apologise to them and check the answer first.") == note
+    with pytest.raises(ExpertError, match="different note"):
+        experts.owner_note("local", owner, cid, key="n1", note="Something else")
+    snapshot = experts.coordinator.snapshot("local", owner, cid)
+    assert snapshot["person_chat"] == {"expert": "Synthetic Expert", "person": "Synthetic Person", "channel": "Teams"}
+    assert [t["from_owner"] for t in snapshot["turns"]] == [False, True]
+    lines = client.post("/v1/activity/lines", json={}).json()["items"]
+    mine = [item for item in lines if item.get("open", {}).get("conversation_id") == cid and item["person"]["you"]]
+    assert [item["preview"] for item in mine] == ["Apologise to them and check the answer first."]
+
+    # The job the note starts tells the person nothing and waits for nobody.
+    job = experts.hand_off("local", owner, cid, goal="Check the earlier answer", idempotency_key="j1",
+                           source_turn_id=turn, tell="SYNTHETIC-TELL")
+    assert job["state"] != "held" and "nothing was sent" in job["note"]
+    finish_turn(application, cid, turn, "SYNTHETIC-NOTE-REPLY")
+    channels.reconcile_once()
+    job_cid = experts._job(job["job_id"])["job_conversation_id"]
+    with experts.store._connect() as conn:
+        conn.execute("UPDATE coordinator_turns SET request_id='',blocker='' WHERE conversation_id=?", (job_cid,))
+    finish_turn(application, job_cid, "job-brief", "SYNTHETIC-JOB-RESULT")
+    experts.reconcile_once()
+    results = scalar(application, "SELECT turn_id FROM coordinator_turns WHERE conversation_id=? AND origin='worker_results'", cid)
+    assert results and experts.owner_turn(cid, results)
+
+    # Its results turn drafts the message for the person and asks; the turn's own words go nowhere.
+    asked = experts.ask_owner("local", owner, cid, reason="Owner wants to see it", reply="SYNTHETIC-APOLOGY-1",
+                              idempotency_key="a1", source_turn_id=results)
+    assert asked["state"] == "pending" and "nothing was sent" in asked["note"]
+    finish_turn(application, cid, results, "SYNTHETIC-RESULTS-REPLY")
+    channels.reconcile_once()
+    assert client.post(claim).json()["items"] == []
+    assert scalar(application, "SELECT count(*) FROM coordinator_turns WHERE origin IN ('owner_checking','owner_decision')") == 0
+    review = experts.reviews("local", owner)[0]
+    # It follows from the owner's note, and the card shows that note.
+    assert review["asked_by_owner"] is True and review["asked"] == "Apologise to them and check the answer first."
+
+    # A No goes back to the Expert as the owner's next note: the person hears nothing.
+    experts.decide("local", owner, review["review_id"], decision="reject", expected_digest=review["payload_digest"],
+                   note="Shorter, and name the right app.")
+    redo = "owner-redo-" + review["review_id"]
+    redo_message = scalar(application, "SELECT message FROM coordinator_turns WHERE conversation_id=? AND turn_id=?", cid, redo)
+    assert "SYNTHETIC-APOLOGY-1" in redo_message and "Shorter, and name the right app." in redo_message
+    finish_turn(application, cid, redo, "SYNTHETIC-REDO-REPLY")
+    channels.reconcile_once()
+    assert client.post(claim).json()["items"] == []
+    assert scalar(application, "SELECT count(*) FROM coordinator_turns WHERE origin IN ('owner_checking','owner_decision')") == 0
+
+    # The next attempt waits again; Off does not withdraw it, and Approve sends exactly what was shown.
+    again = experts.ask_owner("local", owner, cid, reason="Revised", reply="SYNTHETIC-APOLOGY-2",
+                              idempotency_key="a2", source_turn_id=redo)
+    review = [r for r in experts.reviews("local", owner) if r["review_id"] == again["review_id"]][0]
+    assert review["asked_by_owner"] is True
+    read = client.get(f"/v1/experts/{expert['template_id']}").json()
+    client.patch(f"/v1/experts/{expert['template_id']}",
+                 json={"expected_catalog_revision": read["catalog_revision"], "expert": {**read["expert"], "ask_me_first": "off"}})
+    experts.decide("local", owner, review["review_id"], decision="approve", expected_digest=review["payload_digest"])
+    channels.reconcile_once()
+    assert [d["text"] for d in client.post(claim).json()["items"]] == ["SYNTHETIC-APOLOGY-2"]
+    with experts.store._connect() as conn:
+        left = [row[0] for row in conn.execute("SELECT text FROM channel_deliveries WHERE state NOT IN ('dropped','held')")]
+    assert not any(text.startswith("SYNTHETIC-") and text not in {"SYNTHETIC-FIRST-ANSWER", "SYNTHETIC-APOLOGY-2"}
+                   for text in left)
+
+
+def test_a_note_is_only_for_a_persons_chat(app):
+    application, client = app
+    expert = create_expert(client)
+    experts = application.state.experts
+    chat = client.post(f"/v1/experts/{expert['template_id']}/chat").json()
+    owner = scalar(application, "SELECT owner_id FROM expert_conversations")
+    assert experts.person_chat(chat["conversation_id"]) is None
+    with pytest.raises(ExpertError, match="your own Chat"):
+        experts.owner_note("local", owner, chat["conversation_id"], key="n1", note="Hello")
+    assert "person_chat" not in experts.coordinator.snapshot("local", owner, chat["conversation_id"])
+
+
+def test_a_message_typed_into_a_persons_chat_is_refused_and_a_note_is_not(app):
+    """Typing into a person's chat used to start a turn whose reply went straight to the person."""
+    application, client = app
+    expert = create_expert(client, ask_me_first="always")
+    channel = connected_channel(application, client, expert)
+    accepted = client.post(f"/v1/channels/{channel['binding_id']}/inbound", json=message("act-1")).json()
+    cid = accepted["conversation_id"]
+    typed = client.post(f"/v1/coordinator/conversations/{cid}/turns",
+                        json={"idempotency_key": "typed-1", "message": "SYNTHETIC-TYPED"})
+    assert typed.status_code == 409 and "note" in typed.json()["detail"]
+    assert scalar(application, "SELECT count(*) FROM coordinator_turns WHERE conversation_id=?", cid) == 1
+    # The owner's own Chat still takes a message as before.
+    chat = client.post(f"/v1/experts/{expert['template_id']}/chat").json()
+    plain = client.post(f"/v1/coordinator/conversations/{chat['conversation_id']}/turns",
+                        json={"idempotency_key": "typed-2", "message": "Hello"})
+    assert plain.status_code != 409, plain.text
+
+
+def test_off_leaves_the_owners_note_request_waiting_and_tells_the_person_nothing(app):
+    application, client = app
+    expert = create_expert(client, ask_me_first="always")
+    channel = connected_channel(application, client, expert)
+    experts = application.state.experts
+    accepted = client.post(f"/v1/channels/{channel['binding_id']}/inbound", json=message("act-1")).json()
+    cid = accepted["conversation_id"]
+    owner = scalar(application, "SELECT owner_id FROM expert_conversations")
+    person = experts.ask_owner("local", owner, cid, reason="Person's", reply="SYNTHETIC-PERSON-HELD",
+                               idempotency_key="p1", source_turn_id=accepted["turn_id"])
+    note = experts.owner_note("local", owner, cid, key="n1", note="Draft an apology.")
+    mine = experts.ask_owner("local", owner, cid, reason="Owner's", reply="SYNTHETIC-OWNER-HELD",
+                             idempotency_key="o1", source_turn_id=note["turn_id"])
+    read = client.get(f"/v1/experts/{expert['template_id']}").json()
+    client.patch(f"/v1/experts/{expert['template_id']}",
+                 json={"expected_catalog_revision": read["catalog_revision"], "expert": {**read["expert"], "ask_me_first": "off"}})
+    with experts.store._connect() as conn:
+        states = {row[0]: row[1] for row in conn.execute("SELECT review_id,state FROM expert_reviews")}
+    assert states == {person["review_id"]: "withdrawn", mine["review_id"]: "pending"}
+    # Only the person's own request is told as withdrawn, in a turn of its own.
+    assert scalar(application, "SELECT count(*) FROM coordinator_turns WHERE origin='owner_decision'") == 1
+
+
+def _note_with_results(application, client, ask_me_first):
+    """A person's chat, the owner's note, a job that note started and the results turn that job delivered."""
+    expert = create_expert(client, ask_me_first=ask_me_first)
+    channel = connected_channel(application, client, expert)
+    experts = application.state.experts
+    accepted = client.post(f"/v1/channels/{channel['binding_id']}/inbound", json=message("act-1")).json()
+    cid = accepted["conversation_id"]
+    owner = scalar(application, "SELECT owner_id FROM expert_conversations")
+    note = experts.owner_note("local", owner, cid, key="n1", note="Check the earlier answer.")["turn_id"]
+    job = experts.hand_off("local", owner, cid, goal="Check it", idempotency_key="j1", source_turn_id=note, tell="SYNTHETIC-TELL")
+    job_cid = experts._job(job["job_id"])["job_conversation_id"]
+    with experts.store._connect() as conn:
+        conn.execute("UPDATE coordinator_turns SET request_id='',blocker='' WHERE conversation_id=?", (job_cid,))
+    finish_turn(application, job_cid, "job-brief", "SYNTHETIC-JOB-RESULT")
+    experts.reconcile_once()
+    results = scalar(application, "SELECT turn_id FROM coordinator_turns WHERE conversation_id=? AND origin='worker_results'", cid)
+    return expert, channel, owner, cid, accepted["turn_id"], note, job, results
+
+
+def _nothing_left_for_the_person(application, client, channel):
+    application.state.channels.reconcile_once()
+    assert client.post(f"/v1/channels/{channel['binding_id']}/deliveries/claim").json()["items"] == []
+    assert scalar(application, "SELECT count(*) FROM coordinator_turns WHERE origin IN ('owner_checking','owner_decision')") == 0
+
+
+def test_retries_of_the_owners_note_and_of_its_results_stay_with_the_owner(app):
+    application, client = app
+    expert, channel, owner, cid, _person_turn, note, _job, results = _note_with_results(application, client, "auto")
+    experts = application.state.experts
+    # The copies the coordinator's Retry and Try combining again write: same words, a new id.
+    with experts.store._connect() as conn:
+        source = conn.execute("SELECT message,library_json FROM coordinator_turns WHERE conversation_id=? AND turn_id=?",
+                              (cid, note)).fetchone()
+        conn.execute("INSERT INTO coordinator_turns(conversation_id,turn_id,message,origin,library_json,retry_of_turn_id,created_at) "
+                     "VALUES(?,?,?,'interactive',?,?,?)", (cid, "interactive-retry-x", source["message"], source["library_json"],
+                                                           note, datetime.now(UTC).isoformat()))
+        words = conn.execute("SELECT message FROM coordinator_turns WHERE conversation_id=? AND turn_id=?", (cid, results)).fetchone()[0]
+        conn.execute("INSERT INTO coordinator_turns(conversation_id,turn_id,message,origin,created_at) VALUES(?,?,?,?,?)",
+                     (cid, "results-retry-x", words, "worker_results", datetime.now(UTC).isoformat()))
+    assert experts.owner_turn(cid, "interactive-retry-x") and experts.owner_turn(cid, "results-retry-x")
+    for turn in (note, results, "interactive-retry-x", "results-retry-x"):
+        finish_turn(application, cid, turn, f"SYNTHETIC-REPLY-{turn}")
+    _nothing_left_for_the_person(application, client, channel)
+    snapshot = experts.coordinator.snapshot("local", owner, cid)
+    mine = {turn["turn_id"]: turn["from_owner"] for turn in snapshot["turns"] if turn["origin"] == "interactive"}
+    assert mine == {_person_turn: False, note: True, "interactive-retry-x": True}
+    lines = client.post("/v1/activity/lines", json={}).json()["items"]
+    retried = [item for item in lines if item.get("open", {}).get("conversation_id") == cid and item["person"]["you"]]
+    assert len(retried) == 2
+
+
+def test_on_always_ask_the_owners_note_is_not_held_and_its_draft_waits_for_the_owner(app):
+    application, client = app
+    expert, channel, owner, cid, person_turn, note, job, results = _note_with_results(application, client, "always")
+    experts = application.state.experts
+    assert job["state"] != "held"
+    asked = experts.ask_owner("local", owner, cid, reason="Owner wants to see it", reply="SYNTHETIC-DRAFT",
+                              idempotency_key="a1", source_turn_id=results)
+    for turn in (note, results):
+        finish_turn(application, cid, turn, f"SYNTHETIC-REPLY-{turn}")
+    _nothing_left_for_the_person(application, client, channel)
+    reviews = experts.reviews("local", owner)
+    assert [review["review_id"] for review in reviews] == [asked["review_id"]]
+    assert scalar(application, "SELECT count(*) FROM expert_reviews WHERE idempotency_key LIKE 'reply:%'") == 0
+    experts.decide("local", owner, asked["review_id"], decision="approve", expected_digest=reviews[0]["payload_digest"])
+    application.state.channels.reconcile_once()
+    assert [d["text"] for d in client.post(f"/v1/channels/{channel['binding_id']}/deliveries/claim").json()["items"]] == ["SYNTHETIC-DRAFT"]

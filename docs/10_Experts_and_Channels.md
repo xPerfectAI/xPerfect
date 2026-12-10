@@ -150,6 +150,27 @@ now (the request is withdrawn).
   three and one line **Show all N** that opens the rest in place; the count, the pop-up, each card and
   each decision are unchanged. Each Activity line that waits for the owner leads to its card.
 
+### The owner's note in a person's chat
+
+The owner can tell the Expert something about one person, in that person's chat: open it from
+Activity (**Open chat**) and write. Example: "Apologise to them for the earlier answer, check it
+first, and let me see your message before it goes." The person never sees the note or the Expert's
+reply to it; the reply is shown on the page.
+
+- The page writes the note through `POST /v1/expert-conversations/{id}/notes`, which only a
+  signed-in owner session can call (the same `human:confirm` check as a decision). Its turn id
+  starts with `owner-`; a person's message never gets that id.
+- The Expert uses its usual tools. A job it starts tells the person nothing and is not held. What it
+  wants to send the person goes through `expert_ask_owner` and waits on the usual **Needs you** card,
+  marked **For** the person with **Your note**. This holds on Off and Auto as well.
+- **Approve** sends exactly what was shown. **Reject** tells the person nothing: the No and its note
+  go back to the Expert as the owner's next note, and its next message waits again.
+- Nothing of the note reaches the person by another path: its reply, a retry of it, the results of a
+  job it started (and their retries), a withdrawal when Off is switched on, and the "checking" line
+  are all kept off the channel. This is read from ids and records, not from words.
+- A new message typed into a person's chat by any other route is refused (`409`), because its
+  answer would go straight to the person. Retrying a saved message works as before.
+
 ### What this protects, plainly
 
 On this computer with full access, the Expert's instructions and Ask me first are the guard. That
@@ -340,6 +361,8 @@ of these requirements before the person meets it, and does the steps Microsoft l
 
 ## Known limits
 
+- When the results of a person's job and of a job the owner's note started arrive in the same
+  results turn, that turn's reply is treated as written to the owner and is not sent to the person.
 - Skills reach Claude Code and Codex Workers on this computer and Workers in a sandboxed workspace.
   On a running install only Claude Code Workers on this computer have been seen using them; the
   Codex and container paths are covered by tests only.
