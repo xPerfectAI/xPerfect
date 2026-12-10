@@ -89,8 +89,9 @@ measured on that install.*
 
 - **The speaking assistant** has one conversation per person and per channel thread. With Claude
   it runs coordination-only: Claude Code's built-in file, shell, web and browser tools are off, its
-  session is kept, and only its own four tools are allowed (`expert_hand_off`, `expert_jobs`,
-  `expert_job_control`, `expert_ask_owner`, served at `/v1/native/expert`). It therefore reads no
+  session is kept, and only its own tools are allowed (`expert_hand_off`, `expert_jobs`,
+  `expert_job_control`, `expert_ask_owner`, and in the owner's own Chat `expert_people` and
+  `expert_tell_person`, served at `/v1/native/expert`). It therefore reads no
   file itself and answers quickly. A Codex speaking assistant keeps Codex's own tools; this
   difference is stated where the AI is chosen.
 - **Each hand-off is a job**: one background coordinator conversation with the coordinator's AI,
@@ -176,7 +177,8 @@ first, and let me see your message before it goes." The person never sees the no
 reply to it; the reply is shown on the page.
 
 - The page writes the note through `POST /v1/expert-conversations/{id}/notes`, which only a
-  signed-in owner session can call (the same `human:confirm` check as a decision). Its turn id
+  signed-in owner session can call (the same `human:confirm` check as a decision). The Expert in the
+  owner's own Chat writes the same note with `expert_tell_person` (below); nothing else can. Its turn id
   starts with `owner-`; a person's message never gets that id.
 - The Expert uses its usual tools. A job it starts tells the person nothing and is not held. What it
   wants to send the person goes through `expert_ask_owner` and waits on the usual **Needs you** card,
@@ -189,6 +191,20 @@ reply to it; the reply is shown on the page.
 - A new message typed into a person's chat by any other route is refused (`409`), because its
   answer would go straight to the person. A person's own failed message keeps **Send again**: it runs
   again through the existing retry (`/turns/{id}/retry`), and its answer goes to that person.
+
+### Telling someone from your own Chat
+
+In your own Chat with an Expert you can say "tell Tom the review moved to Friday", or ask it to
+answer or ask someone. The Expert reaches only people it already has a chat with:
+
+- `expert_people` lists them by name and channel; `expert_tell_person` puts your note in that
+  person's chat, exactly as if you had written it there. The runtime adds your exact message from
+  your Chat to the note, so the Expert there works from your words, not a retelling.
+- From there everything is as for the owner's note above: the Expert drafts the message in that
+  person's chat and it waits on a **Needs you** card, on Allow all too. The card shows in your Chat
+  (above the message box) and in Activity; nothing is sent until you approve it.
+- Both tools refuse (`403`) in a person's chat: a person cannot reach anyone else through the
+  Expert. An Expert reaches only its own people, never another Expert's.
 
 ### What this protects, plainly
 

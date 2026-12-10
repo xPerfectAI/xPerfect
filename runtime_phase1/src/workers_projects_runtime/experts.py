@@ -1679,6 +1679,50 @@ class ExpertService:
                  "person": str(json.loads(row["sender_json"] or "{}").get("name") or "Someone"),
                  "last_at": row["last_at"] or ""} for row in rows]
 
+    def _owner_chat(self, tenant: str, owner: str, conversation_id: str) -> dict:
+        """The owner's own Chat with an Expert, or a refusal: only there may the Expert reach its other chats."""
+        speaker = self.speaker(tenant, owner, conversation_id)
+        if speaker["channel"] != "chat" or speaker.get("binding_id"):
+            raise ExpertError("Only your owner's own Chat with you can reach another person's chat. Nothing was sent.",
+                              status=403)
+        return speaker
+
+    def people(self, tenant: str, owner: str, conversation_id: str) -> list[dict]:
+        """From the owner's own Chat: the people this Expert has a chat with, by name and channel."""
+        speaker = self._owner_chat(tenant, owner, conversation_id)
+        return [{"person_chat_id": item["conversation_id"], "person": item["person"], "channel": item["channel"],
+                 "last_at": item["last_at"]} for item in self.chats(tenant, owner, speaker["lineage_id"])]
+
+    def tell_person(self, tenant: str, owner: str, conversation_id: str, *, person_chat_id: str, message: str,
+                    idempotency_key: str, source_turn_id: str = "") -> dict:
+        """From the owner's own Chat: the owner's note in one person's chat, as if the owner wrote it there. The
+        runtime carries the owner's exact words with it; what the Expert drafts for the person waits for approval."""
+        speaker = self._owner_chat(tenant, owner, conversation_id)
+        try:
+            target = self.speaker(tenant, owner, person_chat_id)
+        except CoordinatorScopeError:
+            target = None
+        person = self.person_chat(person_chat_id) if target else None
+        if not target or target["lineage_id"] != speaker["lineage_id"] or person is None:
+            raise ExpertError("No chat with that person: use a person_chat_id from expert_people. Nothing was sent.",
+                              status=404)
+        message = str(message or "").strip()
+        if not message:
+            raise ExpertError("Say what to tell this person. Nothing was sent.", status=422)
+        words = ""
+        if source_turn_id:
+            with self.store._connect() as conn:
+                row = conn.execute("SELECT origin,message FROM coordinator_turns WHERE conversation_id=? AND turn_id=?",
+                                   (conversation_id, source_turn_id)).fetchone()
+            if row is not None and row["origin"] == "interactive":
+                words = str(row["message"]).strip()
+        note = message if not words or words == message else \
+            f"{message}\n\nYour owner's own words in their Chat with you:\n{words}"
+        key = "chat-" + hashlib.sha256(
+            "\0".join((conversation_id, source_turn_id, idempotency_key, person_chat_id)).encode()).hexdigest()[:32]
+        sent = self.owner_note(tenant, owner, person_chat_id, key=key, note=note)
+        return {**sent, "person": person["person"], "channel": person["channel"]}
+
     def has_turn(self, conversation_id: str, turn_id: str) -> bool:
         with self.store._connect() as conn:
             return conn.execute("SELECT 1 FROM coordinator_turns WHERE conversation_id=? AND turn_id=?",

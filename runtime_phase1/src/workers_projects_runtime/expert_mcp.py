@@ -53,4 +53,15 @@ def native_expert_server(experts, peers, endpoint: str):
         return experts.ask_owner(tenant, owner, conversation_id, reason=reason, reply=reply, job_goal=job_goal,
                                  job_context=job_context, idempotency_key=idempotency_key, source_turn_id=turn_id)
 
+    @server.tool(name="expert_people", description=descriptions["expert_people"])
+    def people(ctx: Context):
+        tenant, owner, conversation_id, _ = caller(ctx)
+        return {"people": experts.people(tenant, owner, conversation_id)}
+
+    @server.tool(name="expert_tell_person", description=descriptions["expert_tell_person"])
+    def tell_person(person_chat_id: str, message: str, idempotency_key: str, ctx: Context):
+        tenant, owner, conversation_id, turn_id = caller(ctx)
+        return experts.tell_person(tenant, owner, conversation_id, person_chat_id=person_chat_id, message=message,
+                                   idempotency_key=idempotency_key, source_turn_id=turn_id)
+
     return server
