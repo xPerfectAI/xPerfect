@@ -3885,6 +3885,13 @@ def test_the_owners_chat_tells_a_person_through_their_chat_and_only_from_there(a
     turn = asked.json()["turn_id"]
     owner = scalar(application, "SELECT owner_id FROM expert_conversations")
 
+    # The Expert is told where it is: its owner's own Chat says so, a person's chat does not.
+    def developer(cid, tid):
+        messages = json.loads(scalar(application, "SELECT payload_json FROM coordinator_turns WHERE conversation_id=? "
+                                     "AND turn_id=?", cid, tid))["messages"]
+        return next(m["content"] for m in messages if m["role"] == "developer")
+    assert "This is your owner's own Chat" in developer(own, turn)
+    assert "This is your owner's own Chat" not in developer(person, accepted["turn_id"])
     [listed] = experts.people("local", owner, own)
     assert (listed["person_chat_id"], listed["person"], listed["channel"]) == (person, "Synthetic Person", "Teams")
     sent = experts.tell_person("local", owner, own, person_chat_id=person, message="Tell them the review moved to Friday.",

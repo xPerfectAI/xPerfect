@@ -743,6 +743,9 @@ class ExpertService:
         if spec.instructions.strip():
             parts.append("Instructions from your owner:\n" + spec.instructions.strip())
         parts.append(_prompt("expert-ask-" + spec.ask_me_first + ".md").strip())
+        if self.person_chat(conversation["conversation_id"]) is None:
+            # Who writes here is a fact the runtime knows from the record; the Expert should not have to guess it.
+            parts.append(_prompt("expert-owner-chat.md").strip())
         return "\n\n".join(parts)
 
     # ---------------------------------------------------------------- the Queen

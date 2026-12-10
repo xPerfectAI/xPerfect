@@ -197,6 +197,8 @@ reply to it; the reply is shown on the page.
 In your own Chat with an Expert you can say "tell Tom the review moved to Friday", or ask it to
 answer or ask someone. The Expert reaches only people it already has a chat with:
 
+- In your own Chat the Expert is told that it is talking with you (read from the conversation's
+  record, `prompts/expert-owner-chat.md`); a person's chat never says so.
 - `expert_people` lists them by name and channel; `expert_tell_person` puts your note in that
   person's chat, exactly as if you had written it there. The runtime adds your exact message from
   your Chat to the note, so the Expert there works from your words, not a retelling. It works from a
