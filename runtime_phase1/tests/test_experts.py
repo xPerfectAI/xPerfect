@@ -3924,3 +3924,22 @@ def test_the_owners_chat_tells_a_person_through_their_chat_and_only_from_there(a
         experts.tell_person("local", owner, elsewhere, person_chat_id=person, message="Hi", idempotency_key="t4")
     assert scalar(application, "SELECT count(*) FROM coordinator_turns WHERE conversation_id=? AND turn_id LIKE 'owner-%'",
                   person) == 1
+
+    # The results of a job the owner's message started carry the words the owner typed; nothing else reaches anyone.
+    with pytest.raises(ExpertError, match="Only a message your owner typed") as refused:
+        experts.tell_person("local", owner, own, person_chat_id=person, message="Hi", idempotency_key="t5")
+    assert refused.value.status == 403
+    job = experts.hand_off("local", owner, own, goal="Check when the review is", idempotency_key="j1", source_turn_id=turn)
+    finish_turn(application, own, turn, "SYNTHETIC-OWN-REPLY")
+    job_cid = experts._job(job["job_id"])["job_conversation_id"]
+    with experts.store._connect() as conn:
+        conn.execute("UPDATE coordinator_turns SET request_id='',blocker='' WHERE conversation_id=?", (job_cid,))
+    finish_turn(application, job_cid, "job-brief", "SYNTHETIC-JOB-RESULT")
+    experts.reconcile_once()
+    results = scalar(application, "SELECT turn_id FROM coordinator_turns WHERE conversation_id=? AND origin='worker_results'", own)
+    assert results and experts.typed_root(own, results) == turn
+    later = experts.tell_person("local", owner, own, person_chat_id=person, message="Tell them it is on Friday at ten.",
+                                idempotency_key="t6", source_turn_id=results)
+    framed = scalar(application, "SELECT message FROM coordinator_turns WHERE conversation_id=? AND turn_id=?",
+                    person, later["turn_id"])
+    assert experts._person_words(framed).endswith("Your owner's own words in their Chat with you:\n" + words)

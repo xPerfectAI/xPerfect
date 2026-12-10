@@ -1709,15 +1709,13 @@ class ExpertService:
         message = str(message or "").strip()
         if not message:
             raise ExpertError("Say what to tell this person. Nothing was sent.", status=422)
-        words = ""
-        if source_turn_id:
-            with self.store._connect() as conn:
-                row = conn.execute("SELECT origin,message FROM coordinator_turns WHERE conversation_id=? AND turn_id=?",
-                                   (conversation_id, source_turn_id)).fetchone()
-            if row is not None and row["origin"] == "interactive":
-                words = str(row["message"]).strip()
-        note = message if not words or words == message else \
-            f"{message}\n\nYour owner's own words in their Chat with you:\n{words}"
+        # Only what the owner asked in their Chat reaches anyone, with the words they typed.
+        typed = self.typed_root(conversation_id, source_turn_id)
+        if not typed:
+            raise ExpertError("Only a message your owner typed in their Chat, or the results of a job it started, can "
+                              "reach another person. Nothing was sent.", status=403)
+        words = str(self._original_message(conversation_id, typed)).strip()
+        note = message if words == message else f"{message}\n\nYour owner's own words in their Chat with you:\n{words}"
         key = "chat-" + hashlib.sha256(
             "\0".join((conversation_id, source_turn_id, idempotency_key, person_chat_id)).encode()).hexdigest()[:32]
         sent = self.owner_note(tenant, owner, person_chat_id, key=key, note=note)
@@ -1735,19 +1733,29 @@ class ExpertService:
 
     def owner_root(self, conversation_id: str, turn_id: str, conn: Any = None, _depth: int = 0) -> str:
         """The owner's turn a turn carries on from, or "" when it does not carry on from one."""
+        return self._root(conversation_id, turn_id, conn, _depth, typed=False)
+
+    def typed_root(self, conversation_id: str, turn_id: str) -> str:
+        """In the owner's own Chat: the message the owner typed that a turn carries on from (itself, what it
+        retries, or the turn that started the job whose results it carries), or "" when there is none."""
+        return self._root(conversation_id, turn_id, None, 0, typed=True)
+
+    def _root(self, conversation_id: str, turn_id: str, conn: Any, _depth: int, *, typed: bool) -> str:
         if not turn_id or _depth > 8:
             return ""
-        if turn_id.startswith(OWNER_TURN_PREFIX):
+        if not typed and turn_id.startswith(OWNER_TURN_PREFIX):
             return turn_id
         if conn is None:
             with self.store._connect() as own:
-                return self.owner_root(conversation_id, turn_id, own, _depth)
+                return self._root(conversation_id, turn_id, own, _depth, typed=typed)
         row = conn.execute("SELECT origin,message,retry_of_turn_id FROM coordinator_turns WHERE conversation_id=? "
                            "AND turn_id=?", (conversation_id, turn_id)).fetchone()
         if row is None:
             return ""
+        if typed and row["origin"] == "interactive":
+            return turn_id
         if row["retry_of_turn_id"]:
-            root = self.owner_root(conversation_id, row["retry_of_turn_id"], conn, _depth + 1)
+            root = self._root(conversation_id, row["retry_of_turn_id"], conn, _depth + 1, typed=typed)
             if root:
                 return root
         if row["origin"] != "worker_results":
@@ -1761,7 +1769,7 @@ class ExpertService:
             f"WHERE ev.conversation_id=? AND ev.kind='expert_job_result' AND ev.delivered_turn_id IN ({','.join('?' * len(carried))})",
             (conversation_id, *carried)).fetchall()
         for source in sources:
-            root = self.owner_root(conversation_id, source[0], conn, _depth + 1)
+            root = self._root(conversation_id, source[0], conn, _depth + 1, typed=typed)
             if root:
                 return root
         return ""

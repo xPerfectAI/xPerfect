@@ -199,7 +199,8 @@ answer or ask someone. The Expert reaches only people it already has a chat with
 
 - `expert_people` lists them by name and channel; `expert_tell_person` puts your note in that
   person's chat, exactly as if you had written it there. The runtime adds your exact message from
-  your Chat to the note, so the Expert there works from your words, not a retelling.
+  your Chat to the note, so the Expert there works from your words, not a retelling. It works from a
+  message you typed, or from the results of a job that message started; anything else is refused.
 - From there everything is as for the owner's note above: the Expert drafts the message in that
   person's chat and it waits on a **Needs you** card, on Allow all too. The card shows in your Chat
   (above the message box) and in Activity; nothing is sent until you approve it.
