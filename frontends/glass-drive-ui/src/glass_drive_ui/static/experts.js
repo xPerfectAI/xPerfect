@@ -385,25 +385,52 @@ export function initNeedsYou({ request = libraryRequest, mount = null, tab = nul
     article.append(actions, error);
     return article;
   }
+  // Each card is built once and kept while it waits, so a half-typed edit or note survives every refresh.
+  const built = new Map(); const lines = new Map(); let head = null; let more = null;
+  function place(nodes) {
+    const keep = new Set(nodes);
+    for (const child of [...section.children]) if (!keep.has(child)) child.remove();
+    let at = section.firstChild;
+    for (const el of nodes) { if (el === at) at = at.nextSibling; else section.insertBefore(el, at); }
+  }
   function render() {
     if (badge) { badge.textContent = String(items.length); badge.hidden = !items.length; }
     if (!section) return;
     const here = only ? items.filter(only) : items;
     const results = done.filter(entry => !here.some(item => item.review_id === entry.id));
     const shown = showAll ? here : here.slice(0, FIRST_CARDS);
-    // The same cards stay as they are (an edit in progress is kept); only a change in what waits redraws them.
-    const key = [...shown.map(item => item.review_id + item.payload_digest), '|', ...results.map(entry => entry.id), here.length].join(',');
-    if (key === section.dataset.key) return;
-    section.dataset.key = key;
-    section.hidden = !here.length && !results.length; section.replaceChildren();
-    if (!inline && here.length) { const head = node('div', 'needs-you-head'); head.append(node('h2', '', 'Needs you')); section.append(head); }
-    for (const entry of results) section.append(node('p', 'needs-you-done', entry.text));
-    for (const item of shown) section.append(card(item));
+    const keyOf = item => item.review_id + ':' + item.payload_digest;
+    const keys = new Set(shown.map(keyOf));
+    for (const key of [...built.keys()]) if (!keys.has(key)) built.delete(key);
+    for (const id of [...lines.keys()]) if (!results.some(entry => entry.id === id)) lines.delete(id);
+    let added = false;
+    const cards = shown.map(item => {
+      if (!built.has(keyOf(item))) { built.set(keyOf(item), card(item)); added = true; }
+      const el = built.get(keyOf(item)); const meta = el.querySelector('.needs-you-meta');
+      if (meta) meta.textContent = ` · ${item.channel || 'Chat'} · ${age(item.created_at)}`;
+      return el;
+    });
+    const doneNodes = results.map(entry => { if (!lines.has(entry.id)) lines.set(entry.id, node('p', 'needs-you-done', entry.text)); return lines.get(entry.id); });
+    const extra = [];
     if (!showAll && here.length > FIRST_CARDS) {
-      const more = node('button', 'secondary-button needs-you-more', `Show all ${here.length}`); more.type = 'button';
-      more.onclick = () => { showAll = true; render(); section.querySelectorAll('.needs-you-card')[FIRST_CARDS]?.querySelector('textarea, input')?.focus(); };
-      section.append(more);
+      if (!more) { more = node('button', 'secondary-button needs-you-more'); more.type = 'button'; more.onclick = () => { showAll = true; render(); }; }
+      more.textContent = `Show all ${here.length}`; extra.push(more);
     }
+    if (!head) { head = node('div', 'needs-you-head'); head.append(node('h2', '', 'Needs you')); }
+    // In Chat the newest card is last, beside the message box, as the newest message would be; Activity lists newest first.
+    const nodes = inline ? [...extra, ...doneNodes, ...cards.reverse()] : [...(here.length ? [head] : []), ...doneNodes, ...cards, ...extra];
+    const atEnd = inline && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 160;
+    section.hidden = !here.length && !results.length;
+    place(nodes);
+    // Someone reading the end of the chat sees a new card arrive there.
+    if (atEnd && added) window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+  }
+  /** Whether this request's card is in front of the owner now: this window, focused, and the card in view. */
+  function inFront(item) {
+    if (!section || document.visibilityState !== 'visible' || !document.hasFocus()) return false;
+    const el = section.querySelector(`[data-review="${item.review_id}"]`);
+    if (!el || !(el.checkVisibility ? el.checkVisibility() : el.offsetParent !== null)) return false;
+    const box = el.getBoundingClientRect(); return box.bottom > 0 && box.top < window.innerHeight;
   }
   // A new request reaches the owner as a system notification whenever its card is not in front of them.
   // The browser asks for permission once, at the owner's first click or key on any page.
@@ -411,8 +438,7 @@ export function initNeedsYou({ request = libraryRequest, mount = null, tab = nul
   document.addEventListener('pointerdown', askOnce, { once: true, capture: true });
   document.addEventListener('keydown', askOnce, { once: true, capture: true });
   function announce(item) {
-    const onScreen = section && (!only || only(item)) && document.visibilityState === 'visible' && document.hasFocus();
-    if (onScreen || !('Notification' in window) || Notification.permission !== 'granted') return;
+    if (inFront(item) || !('Notification' in window) || Notification.permission !== 'granted') return;
     const draft = item.kind === 'reply' ? item.payload.text : item.payload.goal;
     try {
       const shown = new Notification(`${item.expert || 'Your Expert'} asks you first`, {
@@ -449,8 +475,11 @@ export function initNeedsYou({ request = libraryRequest, mount = null, tab = nul
   async function refresh() {
     try {
       items = (await request('/api/expert-reviews?state=pending')).items || [];
-      for (const item of items) { if (!seen.has(item.review_id)) { seen.add(item.review_id); if (!first) announce(item); } }
-      first = false; render();
+      const fresh = items.filter(item => !seen.has(item.review_id)); fresh.forEach(item => seen.add(item.review_id));
+      render();
+      // Told after the cards are drawn, so a card already in front of the owner raises no notification.
+      if (!first) fresh.forEach(announce);
+      first = false;
     } catch { /* Keep the last known list; the next refresh retries. */ }
     if (tick++ % 4 === 0) void refreshNotices();
   }

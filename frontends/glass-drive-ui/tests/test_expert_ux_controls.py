@@ -100,9 +100,17 @@ def test_a_card_is_accepted_rejected_or_skipped_from_where_it_shows_with_the_rep
     # Only a changed text is sent as the owner's edit; an unchanged Accept sends the old request shape.
     assert "const edited = decision === 'approve' && draft && text && text !== String(item.payload.text || '').trim();" in source
     assert "if (edited) body.text = text;" in source
-    # In Chat the card has no heading of its own, and a decided card stays as one line saying what happened.
-    assert "if (!inline && here.length) { const head = node('div', 'needs-you-head');" in source
+    # In Chat the card has no heading of its own and the newest is last, beside the message box; a decided card
+    # stays as one line saying what happened.
+    assert "const nodes = inline ? [...extra, ...doneNodes, ...cards.reverse()] : [...(here.length ? [head] : []), ...doneNodes, ...cards, ...extra];" in source
     assert "'Skipped. Nothing was sent.'" in source
+    # A card is built once and kept while it waits: a refresh or another card's decision never wipes an edit.
+    assert "if (!built.has(keyOf(item))) { built.set(keyOf(item), card(item)); added = true; }" in source
+    assert "for (const el of nodes) { if (el === at) at = at.nextSibling; else section.insertBefore(el, at); }" in source
+    # Someone at the end of the chat sees a new card arrive; a card in view raises no notification, any other does.
+    assert "if (atEnd && added) window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });" in source
+    assert "if (inFront(item) || !('Notification' in window) || Notification.permission !== 'granted') return;" in source
+    assert "const box = el.getBoundingClientRect(); return box.bottom > 0 && box.top < window.innerHeight;" in source
 
 
 def test_shared_folder_note_shows_once_a_second_person_could_join():
@@ -131,7 +139,7 @@ assert.equal(assistantMessage('Hello', true).cls, 'message assistant writing');
 assert.equal(assistantMessage('Hello').cls, 'message assistant');
 """)
     page = (STATIC / 'conversation.html').read_text()
-    assert 'conversation.js?v=20261210card3' in page and 'conversation.css?v=20261210card3' in page
+    assert 'conversation.js?v=20261210card4' in page and 'conversation.css?v=20261210card4' in page
 
 
 def test_connection_details_explain_the_account_without_exposing_protocol_ids():

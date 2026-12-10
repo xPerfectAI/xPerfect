@@ -1725,7 +1725,7 @@ class ExpertService:
             rows = conn.execute(
                 "SELECT c.conversation_id,c.channel,c.sender_json,(SELECT MAX(t.created_at) FROM coordinator_turns t "
                 "WHERE t.conversation_id=c.conversation_id) AS last_at,EXISTS(SELECT 1 FROM coordinator_turns t "
-                "WHERE t.conversation_id=c.conversation_id AND t.turn_id LIKE 'owner-%' AND t.response_json='' "
+                "WHERE t.conversation_id=c.conversation_id AND t.turn_id LIKE 'owner-%' AND t.restore_hold=0 AND t.response_json='' "
                 "AND t.blocker='') AS drafting FROM expert_conversations c WHERE c.tenant_id=? "
                 "AND c.owner_id=? AND c.lineage_id=? AND c.role='speaker' AND c.channel<>'chat' AND c.binding_id<>'' "
                 "ORDER BY last_at DESC, c.created_at DESC", (tenant, owner, lineage)).fetchall()

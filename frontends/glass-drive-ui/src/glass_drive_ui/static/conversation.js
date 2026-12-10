@@ -3,7 +3,7 @@ import { readAuthCookie } from './auth-cookies.js?v=20261024cookies1';
 import { renderAccountIdentity } from './account-menu.js?v=20261024polish1';
 import MarkdownIt from './vendor/markdown-it-15.0.3.mjs';
 import { attachNativeControls } from './native-controls.js?v=20261024polish1';
-import { initNeedsYou, ASK, CHANNEL_NAMES } from './experts.js?v=20261210card3';
+import { initNeedsYou, ASK, CHANNEL_NAMES } from './experts.js?v=20261210card4';
 
 const $ = (id) => document.getElementById(id);
 function autoResizeMessage() {
