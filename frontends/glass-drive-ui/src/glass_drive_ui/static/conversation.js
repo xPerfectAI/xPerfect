@@ -3,6 +3,7 @@ import { readAuthCookie } from './auth-cookies.js?v=20261024cookies1';
 import { renderAccountIdentity } from './account-menu.js?v=20261024polish1';
 import MarkdownIt from './vendor/markdown-it-15.0.3.mjs';
 import { attachNativeControls } from './native-controls.js?v=20261024polish1';
+import { initNeedsYou, ASK, CHANNEL_NAMES } from './experts.js?v=20261210chat1';
 
 const $ = (id) => document.getElementById(id);
 function autoResizeMessage() {
@@ -33,14 +34,14 @@ const blockerMessages = Object.freeze({
   worker_account_reconnect_required:'Reconnect this worker’s account in Connections.',
   worker_review_required:'This worker needs review in Watch before it can receive work.',
   worker_unavailable:'This worker is unavailable for new work. Check its status in Watch.',
-  provider_account_busy:'The connected assistant is busy.',
+  provider_account_busy:'The connected AI is busy.',
   host_capacity:'The workspace is busy.',
-  provider_unavailable:'The connected assistant is unavailable.',
-  provider_upstream_unavailable:'The connected assistant is unavailable.',
-  provider_auth_missing:'Reconnect the connected assistant before retrying.',
-  provider_auth_projection_unavailable:'Reconnect the connected assistant before retrying.',
-  provider_connected_account_reconnect_required:'Reconnect the connected assistant before retrying.',
-  provider_unauthorized:'Reconnect the connected assistant before retrying.',
+  provider_unavailable:'The connected AI is unavailable.',
+  provider_upstream_unavailable:'The connected AI is unavailable.',
+  provider_auth_missing:'Reconnect the connected AI before retrying.',
+  provider_auth_projection_unavailable:'Reconnect the connected AI before retrying.',
+  provider_connected_account_reconnect_required:'Reconnect the connected AI before retrying.',
+  provider_unauthorized:'Reconnect the connected AI before retrying.',
   shared_capacity_busy:'The workspace is busy.',
   shared_resource_authority_unavailable:'The workspace is preparing.',
   ParallelExecutionIsolationError:'The worker runtime is not ready. Check setup, then Retry.',
@@ -58,7 +59,7 @@ const blockerMessages = Object.freeze({
 // A blocker no retry can clear on this deployment offers no Retry.
 const unavailableHere = new Set(['shared_linux_runtime_required', 'shared_runtime_unavailable']);
 function blockerMessage(code) {
-  return blockerMessages[code] || 'The assistant is unavailable right now.';
+  return blockerMessages[code] || 'The AI is unavailable right now.';
 }
 // A goal the runtime refused to start says so, and why, instead of seeming to wait.
 function goalStateLabel(goal) {
@@ -78,8 +79,8 @@ function endedMessage(code) {
     ? 'The selected model is unavailable for this account. Check the account and model in Connections.'
     : 'Reconnect or verify the selected account in Connections before trying again.';
   return code === 'cancelled' ? 'You stopped this reply.'
-    : code === 'native_input_expired' ? 'The assistant stopped because a request for your response expired.'
-    : 'The assistant could not finish this reply.';
+    : code === 'native_input_expired' ? 'The AI stopped because a request for your response expired.'
+    : 'The AI could not finish this reply.';
 }
 
 function node(tag, text, className) {
@@ -139,8 +140,124 @@ function action(label, fn) {
   button.addEventListener('click', async () => {button.disabled=true; try {await fn(); await refresh();clearError();} catch (error) {showError(error);} finally {button.disabled=false;}});
   return button;
 }
+// The owner's Chat with an Expert, in one place: whose chat this is (photo and name), its people by channel, what
+// waits for the owner's Approve, and Ask me first. Bare /conversation opens the Expert's main chat.
+const CHAT_EXPERT_KEY = 'xperfect.chat-expert';
+let expertChat = null;
+let expertSettings = null;
+let expertChats = [];
+let expertList = null;
+let channelFilter = '';
+const faces = new Map();
+function choice(value, text) {
+  const option=node('option',text); option.value=value; return option;
+}
+const channelName = (kind) => CHANNEL_NAMES[kind] || kind;
+/** An Expert's face: its own picture, or its first letter until the picture arrives (or when it has none). */
+function face(expert, mount) {
+  mount.replaceChildren(node('span',String(expert.name || 'E').trim().charAt(0).toUpperCase() || 'E','chat-expert-initial'));
+  if (!faces.has(expert.lineage_id)) faces.set(expert.lineage_id, api(`/api/experts/${encodeURIComponent(expert.lineage_id)}/picture`)
+    .then((result) => typeof result?.picture==='string' && result.picture.startsWith('data:image/png;base64,') ? result.picture : '')
+    .catch(() => ''));
+  faces.get(expert.lineage_id).then((url) => { if (!url) return; const img=node('img'); img.src=url; img.alt=''; mount.replaceChildren(img); });
+}
+async function openOwnerChat(expertId) {
+  const chat=await api(`/api/experts/${encodeURIComponent(expertId)}/chat`,'POST',{});
+  location.assign(`/conversation?id=${encodeURIComponent(chat.conversation_id)}`);
+}
+function showExpert(chat) {
+  const first=!expertChat;
+  expertChat=chat;
+  $('expert-bar').hidden=false;
+  $('new-conversation').hidden=true;
+  $('expert-name').textContent=chat.expert;
+  $('expert-with').textContent=chat.person ? `With ${chat.person} · ${channelName(chat.channel)}` : 'Your chat';
+  if (!chat.person) $('message').placeholder=`Write to ${chat.expert}`;
+  if (!first) return;
+  try { localStorage.setItem(CHAT_EXPERT_KEY, chat.lineage_id); } catch (_) { /* Chat still opens on an Expert. */ }
+  face({lineage_id:chat.lineage_id,name:chat.expert},$('expert-face'));
+  if (chat.person) channelFilter=chat.channel;
+  renderFilters();
+  needsYou.render();
+  void loadExpertChats(); void loadExperts(); void loadAsk();
+}
+function renderFilters() {
+  const channels=[...new Set(expertChats.map((item) => item.channel))];
+  if (expertChat?.person && !channels.includes(expertChat.channel)) channels.push(expertChat.channel);
+  $('filter-channel').replaceChildren(choice('','All channels'),...channels.map((kind) => choice(kind,channelName(kind))));
+  $('filter-channel').value=channels.includes(channelFilter) ? channelFilter : '';
+  const people=expertChats.filter((item) => !channelFilter || item.channel===channelFilter);
+  if (expertChat?.person && !people.some((item) => item.conversation_id===conversationId)) people.unshift({conversation_id:conversationId,channel:expertChat.channel,person:expertChat.person});
+  // A person with more than one chat: each says when it was last used.
+  const named={}; for (const item of people) named[item.person]=(named[item.person] || 0)+1;
+  const when=(at) => { const date=new Date(at); return Number.isNaN(date.getTime()) ? '' : date.toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}); };
+  $('filter-person').replaceChildren(choice('','Your chat'),...people.map((item) => choice(item.conversation_id,
+    [item.person, channels.length>1 && !channelFilter ? channelName(item.channel) : '', named[item.person]>1 && item.last_at ? when(item.last_at) : '']
+      .filter(Boolean).join(' · '))));
+  $('filter-person').value=expertChat?.person ? conversationId : '';
+}
+async function loadExpertChats() {
+  try { expertChats=(await api(`/api/experts/${encodeURIComponent(expertChat.lineage_id)}/chats`)).items || []; } catch (_) { expertChats=[]; }
+  renderFilters();
+}
+async function loadExperts() {
+  if (!expertList) { try { expertList=(await api('/api/workspace-templates?state=active')).items || []; } catch (_) { expertList=[]; } }
+  const others=expertList.length>1;
+  $('expert-caret').hidden=!others;
+  $('expert-switch').setAttribute('aria-disabled',String(!others));
+}
+function closeExperts() {
+  $('expert-list').hidden=true; $('expert-switch').setAttribute('aria-expanded','false');
+}
+// Ask me first, as a little toggle beside Send: the Expert's own setting, saved as a new version like on its page.
+async function loadAsk() {
+  try { expertSettings=await api(`/api/experts/${encodeURIComponent(expertChat.lineage_id)}`); } catch (_) { return; }
+  renderAsk();
+}
+function renderAsk() {
+  const current=expertSettings?.expert?.ask_me_first;
+  $('ask-mode').hidden=!ASK[current];
+  if (!ASK[current]) return;
+  $('ask-mode').replaceChildren(...Object.entries(ASK).map(([value,[text,hint]]) => {
+    const option=node('label',undefined,'chat-ask-option'); option.title=hint;
+    const radio=node('input'); radio.type='radio'; radio.name='ask-me-first'; radio.value=value; radio.checked=value===current;
+    radio.addEventListener('change',() => saveAsk(value));
+    option.append(radio,node('span',text));
+    return option;
+  }));
+}
+async function saveAsk(value) {
+  $('ask-mode').querySelectorAll('input').forEach((input) => { input.disabled=true; });
+  try {
+    expertSettings=await api(`/api/experts/${encodeURIComponent(expertChat.lineage_id)}`,'PATCH',
+      {expected_catalog_revision:expertSettings.catalog_revision,expert:{...expertSettings.expert,ask_me_first:value}});
+    clearError();
+  } catch (error) {
+    showError(error);
+    try { expertSettings=await api(`/api/experts/${encodeURIComponent(expertChat.lineage_id)}`); } catch (_) { /* Keep the last known setting. */ }
+  }
+  renderAsk();
+  void needsYou.refresh();
+}
+/** Bare /conversation opens the main chat with the Expert last used here (or the first); without Experts, the
+ *  start form stays as it was. A project link or New chat opens that form. */
+async function startExpertChat() {
+  const query=new URLSearchParams(location.search);
+  if (conversationId || requestedProjectId || query.has('new')) return;
+  const experts=(await api('/api/workspace-templates?state=active')).items || [];
+  if (!experts.length) return;
+  let last=''; try { last=localStorage.getItem(CHAT_EXPERT_KEY) || ''; } catch (_) { /* The first Expert then. */ }
+  const chosen=experts.find((item) => item.lineage_id===last) || experts[0];
+  const chat=await api(`/api/experts/${encodeURIComponent(chosen.lineage_id)}/chat`,'POST',{});
+  conversationId=chat.conversation_id;
+  chatLibrary.setScope(`chat.${conversationId}`);
+  history.replaceState(null,'',`?id=${encodeURIComponent(conversationId)}`);
+  expertList=experts;
+}
 function render(snapshot) {
   latest=snapshot;
+  if (snapshot.expert_chat) showExpert(snapshot.expert_chat);
+  else $('new-conversation').hidden=false;
   const personChat=snapshot.person_chat || null;
   showPersonChat(personChat);
   if (libraryOwnerReady && !librarySelectionDirty && Array.isArray(snapshot.library?.refs)) {
@@ -154,7 +271,7 @@ function render(snapshot) {
   $('conversation-project-field').hidden=true;
   $('conversation-assistant-field').hidden=true;
   $('conversation-connect').hidden=true;
-  $('empty').hidden=snapshot.turns.length>0;
+  $('empty').hidden=snapshot.turns.length>0 || Boolean(expertChat);
   const messages=[];
   for (const turn of snapshot.turns) {
     if (turn.origin === 'interactive') messages.push(!personChat ? node('div',turn.message,'message user')
@@ -267,7 +384,7 @@ function render(snapshot) {
   $('stop-response').hidden=!active;
   $('stop-response').dataset.turn=active?.turn_id || '';
   // A saved turn can recover on Retry. Keep the status aligned with its live state.
-  if (['Your message is saved. The assistant is not available yet.', 'Working on your request.'].includes($('status').textContent))
+  if (['Your message is saved. The AI is not available yet.', 'Working on your request.'].includes($('status').textContent))
     $('status').textContent=active ? 'Working on your request.' : '';
 }
 async function refresh() {
@@ -367,7 +484,7 @@ async function loadAssistants() {
       option.value=account.account_id; return [option];
     });
     if (defaultHere && (bootstrap.workspace_type_options || []).some((item) => item.value === 'host' && !item.disabled)) {
-      const option=node('option','Assistant on this computer'); option.value=''; options.push(option);
+      const option=node('option','AI on this computer'); option.value=''; options.push(option);
     }
     select.replaceChildren(...options);
     const preferred=String(bootstrap.user_preferences?.default_worker_profile || '');
@@ -378,11 +495,12 @@ async function loadAssistants() {
     $('send').disabled=!available;
     $('message').disabled=!available;
     $('conversation-assistant-field').hidden=!available;
-    if (!available) $('conversation-project-field').hidden=true;
+    $('conversation-project-field').hidden=!available;
+    $('new-conversation').hidden=false;
     // Connecting an assistant cannot help where a connected account's conversation cannot run.
     $('conversation-connect').hidden=available || !connectedHere;
     $('conversation-run-project').hidden=available || connectedHere;
-    if (!available) $('status').textContent=connectedHere ? 'Connect an assistant to start.' : connectedUnavailableMessage(connectedCode);
+    if (!available) $('status').textContent=connectedHere ? 'Connect an AI to start.' : connectedUnavailableMessage(connectedCode);
   } catch (error) {showError(error); $('send').disabled=true;}
 }
 $('composer').addEventListener('submit',async(event)=>{
@@ -415,7 +533,7 @@ $('composer').addEventListener('submit',async(event)=>{
         ? await api(notesPath(),'POST',{idempotency_key:submittedKey,message})
         : await api(`${base}/${encodeURIComponent(conversationId)}/turns`,'POST',{idempotency_key:submittedKey,message,...(librarySelectionDirty || !latest ? {library_refs:selectedLibrary} : {})});
       $('message').value='';autoResizeMessage();draftText='';draftKey='';draftLibrarySignature='';librarySelectionDirty=false;
-      if(receipt.state==='blocked')$('status').textContent='Your message is saved. The assistant is not available yet.';
+      if(receipt.state==='blocked')$('status').textContent='Your message is saved. The AI is not available yet.';
       await refresh();
     } catch (error) {
       // The response can fail after the runtime has saved the turn. Read the
@@ -433,20 +551,47 @@ $('composer').addEventListener('submit',async(event)=>{
       clearError();
       $('status').textContent=saved.response_json ? ''
         : saved.request_id && !saved.blocker ? 'Working on your request.'
-        : 'Your message is saved. The assistant is not available yet.';
+        : 'Your message is saved. The AI is not available yet.';
     }
   }catch(error){showError(error);}finally{submitting=false;$('send').disabled=false;$('message').focus();}
 });
 $('stop-response').addEventListener('click',async()=>{try{await api(`${base}/${encodeURIComponent(conversationId)}/turns/${encodeURIComponent($('stop-response').dataset.turn)}/stop`,'POST');await refresh();clearError();}catch(error){showError(error);}});
-$('new-conversation').addEventListener('click',()=>{location.href=location.pathname;});
+$('new-conversation').addEventListener('click',()=>{location.href=`${location.pathname}?new=1`;});
 $('message').addEventListener('input', autoResizeMessage);
 window.addEventListener('resize', autoResizeMessage);
 window.visualViewport?.addEventListener('resize', autoResizeMessage);
 autoResizeMessage();
 window.addEventListener('pagehide',()=>{closed=true;clearTimeout(timer);});
-loadProjects();
-loadAssistants();
-poll();
+// What waits for the owner shows here too: the Expert's cards in its main chat, one person's in theirs.
+const needsYou = initNeedsYou({ mount: $('composer'), notices: false, only: (item) => Boolean(expertChat)
+  && item.lineage_id === expertChat.lineage_id
+  && (expertChat.person ? item.conversation_id === conversationId : !channelFilter || item.channel === channelFilter) });
+$('expert-switch').addEventListener('click',() => {
+  if (!expertChat || !expertList || expertList.length<2) return;
+  if (!$('expert-list').hidden) { closeExperts(); return; }
+  $('expert-list').replaceChildren(...expertList.map((item) => {
+    const option=node('button',undefined,'chat-expert-option'); option.type='button';
+    if (item.lineage_id===expertChat.lineage_id) option.setAttribute('aria-current','true');
+    const itemFace=node('span',undefined,'chat-expert-face'); face(item,itemFace);
+    option.append(itemFace,node('span',item.name || 'Expert'));
+    option.addEventListener('click',async () => {
+      if (item.lineage_id===expertChat.lineage_id && !expertChat.person) { closeExperts(); return; }
+      option.disabled=true;
+      try { await openOwnerChat(item.lineage_id); } catch (error) { option.disabled=false; showError(error); }
+    });
+    return option;
+  }));
+  $('expert-list').hidden=false; $('expert-switch').setAttribute('aria-expanded','true');
+});
+document.addEventListener('click',(event) => { if (!$('expert-list').hidden && !event.target.closest?.('.chat-expert')) closeExperts(); });
+document.addEventListener('keydown',(event) => { if (event.key==='Escape' && !$('expert-list').hidden) { closeExperts(); $('expert-switch').focus(); } });
+$('filter-channel').addEventListener('change',() => { channelFilter=$('filter-channel').value; renderFilters(); needsYou.render(); });
+$('filter-person').addEventListener('change',async () => {
+  const chosen=$('filter-person').value;
+  if (chosen) { location.assign(`/conversation?id=${encodeURIComponent(chosen)}`); return; }
+  try { await openOwnerChat(expertChat.lineage_id); } catch (error) { showError(error); }
+});
+startExpertChat().catch(() => { /* The start form stays, as without Experts. */ }).finally(() => { loadProjects(); loadAssistants(); poll(); });
 
 async function leaveAccount(scope, button) {
   button.disabled = true; chatLibrary.setOwnerScope(null); libraryOwnerReady = false;

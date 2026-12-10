@@ -6,10 +6,10 @@
 <script src="/static/theme.js?v=20261024polish1"></script>
 <link rel="icon" href="/static/favicon.svg?v=20261024polish1">
 <link rel="stylesheet" href="/static/theme.css?v=20261024polish1">
-<link rel="stylesheet" href="/static/conversation.css?v=20261124stream1">
+<link rel="stylesheet" href="/static/conversation.css?v=20261210chat1">
 <link rel="stylesheet" href="/static/personal-library.css?v=20261024polish1">
-<link rel="stylesheet" href="/static/experts.css?v=20261210note1">
-<link rel="stylesheet" href="/static/needs-you.css?v=20261210note1">
+<link rel="stylesheet" href="/static/experts.css?v=20261210chat1">
+<link rel="stylesheet" href="/static/needs-you.css?v=20261210chat1">
 </head>
 <body class="conversation-body">
 <div class="app-shell">
@@ -48,23 +48,32 @@
 </header>
 <main class="conversation-layout">
 <section class="conversation" aria-label="Chat">
-<div class="chat-heading"><div id="empty"><h1>What would you like to do?</h1></div><button id="new-conversation" type="button">New chat</button></div>
-<div class="chat-options">
-<label id="conversation-project-field" class="project-choice" for="conversation-project"><span>Use a project <small>(optional)</small></span><select id="conversation-project"><option value="">New project</option></select></label>
-<label id="conversation-assistant-field" class="project-choice" for="conversation-assistant"><span>Assistant</span><select id="conversation-assistant"><option value="">Loading your connections…</option></select></label>
+<div id="expert-bar" class="chat-expert-bar" hidden>
+<div class="chat-expert">
+<button id="expert-switch" class="chat-expert-switch" type="button" aria-haspopup="true" aria-expanded="false"><span id="expert-face" class="chat-expert-face" aria-hidden="true"></span><span class="chat-expert-text"><strong id="expert-name"></strong><small id="expert-with"></small></span><svg id="expert-caret" class="chat-expert-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="m6 9 6 6 6-6"/></svg></button>
+<div id="expert-list" class="chat-expert-list" aria-label="Your Experts" hidden></div>
 </div>
-<a id="conversation-connect" class="connect-assistant" href="/#connections" hidden>Connect an assistant</a>
+<div class="chat-filters">
+<label class="chat-filter" for="filter-channel"><span>Channel</span><select id="filter-channel"><option value="">All channels</option></select></label>
+<label class="chat-filter" for="filter-person"><span>Person</span><select id="filter-person"><option value="">Your chat</option></select></label>
+</div>
+</div>
+<div class="chat-heading"><div id="empty"><h1>What would you like to do?</h1></div><button id="new-conversation" type="button" hidden>New chat</button></div>
+<div class="chat-options">
+<label id="conversation-project-field" class="project-choice" for="conversation-project" hidden><span>Use a project <small>(optional)</small></span><select id="conversation-project"><option value="">New project</option></select></label>
+<label id="conversation-assistant-field" class="project-choice" for="conversation-assistant" hidden><span>AI</span><select id="conversation-assistant"><option value="">Loading your connections…</option></select></label>
+</div>
+<a id="conversation-connect" class="connect-assistant" href="/#connections" hidden>Connect an AI</a>
 <a id="conversation-run-project" class="connect-assistant" href="/" hidden>Run Project</a>
 <div id="messages" role="log" aria-label="Messages" aria-live="polite"></div>
 <p id="status" role="status"></p>
 <p id="note-hint" hidden></p>
-<form id="composer"><div class="personal-library-selection"><button id="chat-choose-library" type="button" class="secondary-button" hidden>Add knowledge &amp; abilities</button><ul id="chat-library-selection" aria-label="Selected Library items"></ul><p id="chat-library-status" class="personal-library-help" hidden></p></div><label class="sr-only" for="message">Message</label><textarea id="message" rows="3" placeholder="Ask anything, or give me work to do…" required></textarea><div class="composer-actions"><button id="stop-response" type="button" hidden>Stop reply</button><button id="send" type="submit">Send</button></div></form>
+<form id="composer"><div class="personal-library-selection"><button id="chat-choose-library" type="button" class="secondary-button" hidden>Add knowledge &amp; abilities</button><ul id="chat-library-selection" aria-label="Selected Library items"></ul><p id="chat-library-status" class="personal-library-help" hidden></p></div><label class="sr-only" for="message">Message</label><textarea id="message" rows="3" placeholder="Ask anything, or give me work to do…" required></textarea><div class="composer-actions"><div id="ask-mode" class="chat-ask" role="radiogroup" aria-label="Ask me first" hidden></div><button id="stop-response" type="button" hidden>Stop reply</button><button id="send" type="submit">Send</button></div></form>
 </section>
 <aside id="work" aria-label="Your work" hidden><h2>Your work</h2><div id="native-controls"></div><div id="goals"></div></aside>
 </main>
 </div>
 </div>
-<script type="module" src="/static/conversation.js?v=20261124stream1"></script>
-<script type="module" src="/static/needs-you.js?v=20261210note1"></script>
+<script type="module" src="/static/conversation.js?v=20261210chat1"></script>
 </body>
 </html>

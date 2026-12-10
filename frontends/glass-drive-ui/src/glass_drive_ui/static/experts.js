@@ -40,7 +40,7 @@ export function loadBrandAssets(get = (url) => fetch(url, { credentials: 'same-o
 export const ASK = {
   always: ['Always ask', 'You approve every reply to another person and every job before it happens.'],
   auto: ['Auto', 'It asks you when a request is unusual or outside its role. Otherwise it carries on.'],
-  off: ['Off', 'Nobody is asked. Its instructions still apply.'],
+  off: ['Allow all', 'Nobody is asked. Its instructions still apply.'],
 };
 export const DEFAULT_EXPERT = {
   instructions: '', ask_me_first: 'auto', workspace: { kind: 'host', access: 'full' },
@@ -311,8 +311,9 @@ export function openChannels(item, { request = libraryRequest, signal } = {}) {
   return dialog;
 }
 
-/** Needs you: requests from Experts, on top of Activity, with a count and a pop-up on any page. */
-export function initNeedsYou({ request = libraryRequest, mount = null, tab = null } = {}) {
+/** Needs you: requests from Experts, on top of Activity and in Chat, with a count and a pop-up on any page.
+ *  only: which cards this place shows (Chat shows its Expert's, or one person's); notices: the Recent lines. */
+export function initNeedsYou({ request = libraryRequest, mount = null, tab = null, only = null, notices = true } = {}) {
   const seen = new Set(); let first = true; let items = [];
   // With a backlog, the newest three show and the rest open in place, so Activity's own lines stay in reach.
   const FIRST_CARDS = 3; let showAll = false;
@@ -333,13 +334,14 @@ export function initNeedsYou({ request = libraryRequest, mount = null, tab = nul
   function render() {
     if (badge) { badge.textContent = String(items.length); badge.hidden = !items.length; }
     if (!section) return;
-    section.hidden = !items.length; section.replaceChildren();
+    const here = only ? items.filter(only) : items;
+    section.hidden = !here.length; section.replaceChildren();
     const head = node('div', 'needs-you-head'); head.append(node('h2', '', 'Needs you'));
     if ('Notification' in window && Notification.permission === 'default') {
       const allow = node('button', 'secondary-button', 'Notify me'); allow.type = 'button'; allow.onclick = () => Notification.requestPermission().then(render); head.append(allow);
     }
     section.append(head);
-    for (const item of showAll ? items : items.slice(0, FIRST_CARDS)) {
+    for (const item of showAll ? here : here.slice(0, FIRST_CARDS)) {
       const card = node('article', 'needs-you-card'); card.dataset.review = item.review_id;
       // What the owner's own note led to: the owner asked, and the person sees nothing until Approve.
       const mine = Boolean(item.asked_by_owner);
@@ -359,8 +361,8 @@ export function initNeedsYou({ request = libraryRequest, mount = null, tab = nul
       const error = node('p', 'needs-you-error'); error.hidden = true; error.setAttribute('role', 'alert');
       card.append(actions, error); section.append(card);
     }
-    if (!showAll && items.length > FIRST_CARDS) {
-      const more = node('button', 'secondary-button needs-you-more', `Show all ${items.length}`); more.type = 'button';
+    if (!showAll && here.length > FIRST_CARDS) {
+      const more = node('button', 'secondary-button needs-you-more', `Show all ${here.length}`); more.type = 'button';
       more.onclick = () => { showAll = true; render(); section.querySelectorAll('.needs-you-card')[FIRST_CARDS]?.querySelector('input')?.focus(); };
       section.append(more);
     }
@@ -368,7 +370,10 @@ export function initNeedsYou({ request = libraryRequest, mount = null, tab = nul
   function announce(item) {
     const text = `${item.expert} asks you first · ${item.from.name || 'Someone'} on ${item.channel || 'Chat'}`;
     toast.replaceChildren(node('span', '', text));
-    const open = node('a', 'secondary-button', 'Open'); open.href = '/#activity'; toast.append(open); toast.hidden = false;
+    // Open goes to the chat it waits in, where the card shows beside the conversation.
+    const open = node('a', 'secondary-button', 'Open');
+    open.href = item.conversation_id ? '/conversation?id=' + encodeURIComponent(item.conversation_id) : '/#activity';
+    toast.append(open); toast.hidden = false;
     setTimeout(() => { toast.hidden = true; }, 12000);
     if ('Notification' in window && Notification.permission === 'granted' && document.visibilityState !== 'visible') {
       try { new Notification('xPerfect: Needs you', { body: text }); } catch { /* The in-page pop-up remains. */ }
@@ -376,7 +381,7 @@ export function initNeedsYou({ request = libraryRequest, mount = null, tab = nul
   }
   // Things to know, not to act on: a backup took over, or a limit stopped a reply.
   let recent = null; let tick = 0;
-  if (mount) { recent = node('section', 'expert-notices'); recent.hidden = true; recent.setAttribute('aria-label', 'Recent'); mount.before(recent); }
+  if (mount && notices) { recent = node('section', 'expert-notices'); recent.hidden = true; recent.setAttribute('aria-label', 'Recent'); mount.before(recent); }
   const aiName = profile => (AIS.find(([p]) => p === profile) || [profile, profile || 'The AI'])[1];
   const clock = iso => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
   async function refreshNotices() {
@@ -409,5 +414,5 @@ export function initNeedsYou({ request = libraryRequest, mount = null, tab = nul
     if (tick++ % 4 === 0) void refreshNotices();
   }
   void refresh(); setInterval(refresh, 4000);
-  return { refresh };
+  return { refresh, render };
 }

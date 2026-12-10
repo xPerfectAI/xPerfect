@@ -113,12 +113,29 @@ measured on that install.*
   the host's capacity. Each Worker carries the owner's instructions as its standing instructions,
   fixed when the job starts, whatever the coordinator writes in a dispatch. Coordinator-dispatched Workers are exempt from the manual one-project fence.
 
+## Chat with an Expert
+
+**Chat** in the tabs and an Expert's **Chat** open the same page: the owner's own chat with an Expert.
+
+- At the top, the Expert's picture and name, as in a messaging app, with **Your chat** under it. With
+  more than one Expert, the name opens the list of them (picture and name), and choosing one opens its
+  chat. Chat opens the Expert used last in this browser, or the first one.
+- **Channel** and **Person** narrow the page to one person's chat (see the owner's note below). Their
+  list holds names and channels only (`GET /v1/experts/{id}/chats`), never anyone's words. With no
+  person chosen, it is the Expert's main chat with its owner.
+- What waits for the owner shows above the message box: every card of this Expert in its main chat
+  (narrowed by **Channel**), and one person's cards in their chat. Approve and Reject work as on Activity.
+- **Ask me first** sits beside Send as three choices: **Always ask**, **Auto** and **Allow all**. A
+  change saves the Expert as a new version, as on its page.
+- With no Expert, from a project's Chat link, or after **New chat** in a chat without an Expert, the page
+  keeps its start form, where the owner chooses a project and an AI.
+
 ## Ask me first
 
 One mechanism: the reply or job the Expert prepares for a person on a channel waits for the owner; the
 owner's own Chat is never held. Three short lines go out without approval, each written with every
 native tool off: on Always ask the line telling the person it is checking; after a Reject the Expert's
-own reply; and, when the owner switches to Off while a request waits, a line that it cannot do this
+own reply; and, when the owner switches to Allow all while a request waits, a line that it cannot do this
 now (the request is withdrawn).
 
 ![Needs you with a request the Expert raised itself: who asked, where, their words, its own reason and the reply that waits](assets/screens/needs-you-request.jpg)
@@ -134,12 +151,12 @@ now (the request is withdrawn).
 - Reject is told to the speaking assistant in a turn with every native tool off; it writes its
   own reply, which goes out directly. The "checking with my owner" line in Always ask is written
   the same way. No sentence is scripted.
-- **Off:** nothing waits. Instructions still apply.
+- **Allow all** (saved as `off`): nothing waits. Instructions still apply.
 - **Auto:** each incoming message carries who, where and when; the speaking assistant decides
   whether to call `expert_ask_owner`. When the AI provider's own safety check stopped part of a reply
   on a channel (a typed stop in that turn's native run), the stopped part may have been that call:
   the reply waits for the owner as in Always ask, and the person is told it is being checked. A
-  stop in a job's coordinator or Worker changes nothing; on Off the reply is sent as it is.
+  stop in a job's coordinator or Worker changes nothing; on Allow all the reply is sent as it is.
 - **Always ask:** the runtime holds two exits on channel conversations: a reply leaving to a person
   and a job starting. The owner's own Chat in xPerfect is not held: there the owner is the approver.
 - Only a signed-in owner session decides (`POST /v1/expert-reviews/{id}/decision` requires the
@@ -148,12 +165,13 @@ now (the request is withdrawn).
 - Requests appear on Activity under **Needs you**, with a count on the tab, a pop-up on any page
   and a browser notification when allowed. With more than three waiting, Needs you shows the newest
   three and one line **Show all N** that opens the rest in place; the count, the pop-up, each card and
-  each decision are unchanged. Each Activity line that waits for the owner leads to its card.
+  each decision are unchanged. Each Activity line that waits for the owner leads to its card. The
+  same cards show in Chat, and the pop-up's **Open** goes to the chat the card waits in.
 
 ### The owner's note in a person's chat
 
 The owner can tell the Expert something about one person, in that person's chat: open it from
-Activity (**Open chat**) and write. Example: "Apologise to them for the earlier answer, check it
+Activity (**Open chat**), or choose them under **Person** in Chat, and write. Example: "Apologise to them for the earlier answer, check it
 first, and let me see your message before it goes." The person never sees the note or the Expert's
 reply to it; the reply is shown on the page.
 
@@ -162,11 +180,11 @@ reply to it; the reply is shown on the page.
   starts with `owner-`; a person's message never gets that id.
 - The Expert uses its usual tools. A job it starts tells the person nothing and is not held. What it
   wants to send the person goes through `expert_ask_owner` and waits on the usual **Needs you** card,
-  marked **For** the person with **Your note**. This holds on Off and Auto as well.
+  marked **For** the person with **Your note**. This holds on Allow all and Auto as well.
 - **Approve** sends exactly what was shown. **Reject** tells the person nothing: the No and its note
   go back to the Expert as the owner's next note, and its next message waits again.
 - Nothing of the note reaches the person by another path: its reply, a retry of it, the results of a
-  job it started (and their retries), a withdrawal when Off is switched on, and the "checking" line
+  job it started (and their retries), a withdrawal when Allow all is switched on, and the "checking" line
   are all kept off the channel. This is read from ids and records, not from words.
 - A new message typed into a person's chat by any other route is refused (`409`), because its
   answer would go straight to the person. A person's own failed message keeps **Send again**: it runs
@@ -381,7 +399,7 @@ of these requirements before the person meets it, and does the steps Microsoft l
 - When the AI provider's safety check stops a reply twice in one turn, Claude Code itself switches that
   session to another model and writes the rest with it (seen: Opus 4.8 for an Expert set to Opus 5.5),
   and says so in a typed `model_refusal_fallback` event. xPerfect does not ask for this. On Auto and
-  Always ask that reply waits for the owner; on Off it is sent as it is, written by that other model.
+  Always ask that reply waits for the owner; on Allow all it is sent as it is, written by that other model.
   The switch ends with that turn: xPerfect passes the Expert's model on every turn, and a later turn that
   resumes the same session (which keeps the CLI's record of the switch) runs on the Expert's model again.
 - A coordinator turn run again after a restart or a lost process cannot add goals once it has made

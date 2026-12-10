@@ -54,9 +54,9 @@ const rows = $('messages').children.filter((c) => c.children.length);
 const text = rows.map((r) => r.textContent);
 const labels = rows.map((r) => r.children[0].textContent);
 if (text[0] !== 'You stopped this reply. Your message is saved.') throw new Error(text[0]);
-if (text[1] !== 'The assistant could not finish this reply. Your message is saved.') throw new Error(text[1]);
-if (text[2] !== 'The assistant stopped because a request for your response expired. Your message is saved.') throw new Error(text[2]);
-if (text[3] !== 'The connected assistant is unavailable. Your message is saved.') throw new Error(text[3]);
+if (text[1] !== 'The AI could not finish this reply. Your message is saved.') throw new Error(text[1]);
+if (text[2] !== 'The AI stopped because a request for your response expired. Your message is saved.') throw new Error(text[2]);
+if (text[3] !== 'The connected AI is unavailable. Your message is saved.') throw new Error(text[3]);
 if (JSON.stringify(labels) !== JSON.stringify(['Send again','Send again','Send again','Retry'])) throw new Error(JSON.stringify(labels));
 await rows[1].children[0].listeners.click();
 if (posts.length !== 1 || posts[0][1].idempotency_key !== 'resend:failed' || posts[0][1].message !== 'msg failed') throw new Error('send again must submit the saved turn once');
@@ -69,7 +69,7 @@ await rows[3].children[0].listeners.click();
 if ($('status').textContent) throw new Error('successful later action kept a stale error');
 if (posts.length !== 3 || posts[2][1].idempotency_key !== 'blocked') throw new Error(JSON.stringify(posts));
 render({turns:[turn('failed','failed','req-2'), turn('resend:failed','','req-new')], goals:[]});
-const endedAfterResend = $('messages').children.find((item) => item.textContent === 'The assistant could not finish this reply. Your message is saved.');
+const endedAfterResend = $('messages').children.find((item) => item.textContent === 'The AI could not finish this reply. Your message is saved.');
 if (endedAfterResend.children.length !== 1 || endedAfterResend.children[0].textContent !== 'Edit') throw new Error('completed resend still offers duplicate action');
 // A stopped reply no longer shows the running reply's Stop control.
 if ($('stop-response').hidden) throw new Error('active retry lost Stop control');
@@ -168,7 +168,7 @@ for (const [i, [blocker, expected]] of workerBlockers.entries()) {
   if (!card.children.some((c) => c.textContent === 'Stop')) throw new Error(`${blocker}: lost Stop`);
   if (card.children.some((c) => c.textContent === 'Retry')) throw new Error(`${blocker}: invented Retry`);
 }
-if (blockerMessage('future_unknown_blocker') !== 'The assistant is unavailable right now.') throw new Error('unknown blocker lost safe fallback');
+if (blockerMessage('future_unknown_blocker') !== 'The AI is unavailable right now.') throw new Error('unknown blocker lost safe fallback');
 if (goalStateLabel({...queued,blocker:'worker_unavailable'}) !== 'Waiting to start') throw new Error('stale blocker replaced current queue state');
 
 """
@@ -298,10 +298,10 @@ console.log(JSON.stringify({
     }
     assert shown["older"]["send"] is False and shown["older"]["message"] is False and shown["older"]["run"] is True
     assert shown["older"]["project"] is False
-    assert shown["older"]["options"] == ["Claude Code · Existing Claude sign-in", "Assistant on this computer"]
+    assert shown["older"]["options"] == ["Claude Code · Existing Claude sign-in", "AI on this computer"]
     assert shown["packaged"]["options"] == ["Claude Code · Existing Claude sign-in"] and shown["packaged"]["value"] == "acct_1"
     assert shown["typedDirect"]["options"] == ["Anthropic · Direct · Existing Claude sign-in · API key"]
-    assert shown["unsupported"]["options"] == ["Assistant on this computer"]
+    assert shown["unsupported"]["options"] == ["AI on this computer"]
     assert shown["unconfigured"]["options"] == [] and shown["unconfigured"]["send"] and shown["unconfigured"]["message"]
     assert shown["unconfigured"]["run"] is False and shown["unconfigured"]["connect"] is True
     assert shown["unconfigured"]["status"] == ("Conversations with a connected account need this deployment's shared workspace, "

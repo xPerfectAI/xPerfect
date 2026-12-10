@@ -1330,6 +1330,8 @@ class CoordinatorService:
                     self.service, tenant, owner, str(turn["request_id"]), response))
         experts = getattr(self, "experts", None)
         person_chat = experts.person_chat(conversation_id) if experts is not None and config.expert is not None else None
+        # Chat shows whose chat this is: the Expert, and the person when it is one person's chat.
+        expert_chat = experts.chat_of(conversation_id) if experts is not None and config.expert is not None else None
         if person_chat is not None:
             # In a person's chat the owner writes to the Expert; the page shows which turns the owner wrote.
             for turn in turns:
@@ -1343,6 +1345,7 @@ class CoordinatorService:
                         turn["partial_reply"] = written
         return {"conversation_id": conversation_id, "model": config.model, "effort": config.effort,
                 **({"person_chat": person_chat} if person_chat is not None else {}),
+                **({"expert_chat": expert_chat} if expert_chat is not None else {}),
                 **self._available_workers(tenant, owner, conversation),
                 "max_goals": config.max_goals, "routes": [{k: v for k, v in r.model_dump().items() if k != "bootstrap_bundle"} for r in config.routes],
                 # Status and results remain readable after a scoped origin is
