@@ -110,9 +110,10 @@ def test_bare_chat_opens_the_experts_main_chat_and_new_chat_keeps_the_start_form
     # Cards in Chat: the Expert's in its main chat (narrowed by channel), one person's in theirs.
     assert "&& item.lineage_id === expertChat.lineage_id" in source
     assert "&& (expertChat.person ? item.conversation_id === conversationId : !channelFilter || item.channel === channelFilter) });" in source
-    # The pop-up opens the chat the card waits in.
+    # A notification opens the chat the card waits in.
     experts = (STATIC / "experts.js").read_text(encoding="utf-8")
-    assert "open.href = item.conversation_id ? '/conversation?id=' + encodeURIComponent(item.conversation_id) : '/#activity';" in experts
+    assert "const chatOf = item => item.conversation_id ? '/conversation?id=' + encodeURIComponent(item.conversation_id) : '/#activity';" in experts
+    assert "shown.onclick = () => { window.focus(); location.href = chatOf(item); shown.close(); };" in experts
     assert "off: ['Allow all', 'Nobody is asked. Its instructions still apply.']," in experts
     # Plain words: no "assistant" on the page.
     html = (STATIC / "conversation.html").read_text(encoding="utf-8")

@@ -313,71 +313,138 @@ export function openChannels(item, { request = libraryRequest, signal } = {}) {
 
 /** Needs you: requests from Experts, on top of Activity and in Chat, with a count and a pop-up on any page.
  *  only: which cards this place shows (Chat shows its Expert's, or one person's); notices: the Recent lines. */
-export function initNeedsYou({ request = libraryRequest, mount = null, tab = null, only = null, notices = true } = {}) {
+export function initNeedsYou({ request = libraryRequest, mount = null, tab = null, only = null, notices = true, inline = false } = {}) {
   const seen = new Set(); let first = true; let items = [];
   // With a backlog, the newest three show and the rest open in place, so Activity's own lines stay in reach.
   const FIRST_CARDS = 3; let showAll = false;
+  // What was just decided here stays as one line, so the owner sees it happened (newest three, this visit only).
+  const done = [];
   let section = null;
   if (mount) {
-    section = node('section', 'needs-you'); section.hidden = true; section.setAttribute('aria-label', 'Needs you');
+    section = node('section', inline ? 'needs-you needs-you-inline' : 'needs-you'); section.hidden = true;
+    section.setAttribute('aria-label', 'Needs you');
     mount.before(section);
   }
-  const badge = tab ? node('span', 'needs-you-count') : null; if (badge) { badge.hidden = true; tab.append(badge); }
-  const toast = node('div', 'needs-you-toast'); toast.hidden = true; toast.setAttribute('role', 'status'); document.body.append(toast);
+  // The count circle sits on the Activity tab of whichever page shows the main tabs.
+  const activity = tab || document.querySelector('.view-tab[href="/#activity"]');
+  const badge = activity ? node('span', 'needs-you-count') : null;
+  if (badge) { badge.hidden = true; badge.setAttribute('aria-label', 'waiting for you'); activity.append(badge); }
   const age = iso => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
-  async function decide(item, decision, note, buttons) {
-    buttons.forEach(b => { b.disabled = true; });
-    try { await request('/api/expert-reviews/' + encodeURIComponent(item.review_id) + '/decision', { method: 'POST', body: { decision, expected_digest: item.payload_digest, note } }); await refresh(); }
-    catch (error) { buttons.forEach(b => { b.disabled = false; }); alertIn(item, error.message); }
+  const chatOf = item => item.conversation_id ? '/conversation?id=' + encodeURIComponent(item.conversation_id) : '/#activity';
+  const outcome = (item, decision, edited) => decision === 'skip' ? 'Skipped. Nothing was sent.'
+    : decision === 'reject' ? (item.asked_by_owner ? `Rejected. ${item.expert} will draft it again.` : `Rejected. ${item.expert} will tell ${item.from.name || 'them'} it cannot do this.`)
+    : item.kind === 'job' ? 'Accepted. The job started.' : `Sent to ${item.from.name || 'them'}${edited ? ', with your edit' : ''}.`;
+  async function decide(item, decision, card) {
+    const buttons = [...card.querySelectorAll('button')]; buttons.forEach(b => { b.disabled = true; });
+    const draft = card.querySelector('.needs-you-draft'); const note = card.querySelector('.needs-you-note');
+    const text = draft ? draft.value.trim() : '';
+    const edited = decision === 'approve' && draft && text && text !== String(item.payload.text || '').trim();
+    const body = { decision, expected_digest: item.payload_digest, note: note ? note.value : '' };
+    if (edited) body.text = text;
+    try {
+      await request('/api/expert-reviews/' + encodeURIComponent(item.review_id) + '/decision', { method: 'POST', body });
+      done.unshift({ id: item.review_id, text: outcome(item, decision, edited) }); done.splice(3);
+      await refresh();
+    } catch (error) {
+      buttons.forEach(b => { b.disabled = false; });
+      // A request that never reached xPerfect decided nothing; the owner can press again.
+      alertIn(item, error instanceof TypeError ? 'Could not reach xPerfect. Nothing was decided; try again.' : error.message);
+    }
   }
   function alertIn(item, text) { const card = section?.querySelector(`[data-review="${item.review_id}"] .needs-you-error`); if (card) { card.textContent = text; card.hidden = false; } }
+  function card(item) {
+    const article = node('article', 'needs-you-card'); article.dataset.review = item.review_id;
+    // What the owner's own note led to: the owner asked, and the person sees nothing until Accept.
+    const mine = Boolean(item.asked_by_owner); const who = item.from.name || 'Someone';
+    const top = node('p', 'needs-you-from');
+    top.append(node('strong', '', item.expert || 'Your Expert'),
+      node('span', '', item.kind === 'job' ? ` asks before starting a job for ${who}` : mine ? ` drafted this for ${who}` : ` asks before replying to ${who}`),
+      node('span', 'needs-you-meta', ` · ${item.channel || 'Chat'} · ${age(item.created_at)}`));
+    article.append(top);
+    if (item.asked) article.append(node('p', 'needs-you-asked', mine ? `Your note: “${item.asked}”` : `${who}: “${item.asked}”`));
+    if (item.reason) article.append(node('p', 'needs-you-reason', item.reason));
+    const accept = node('button', 'primary-button', 'Accept'); accept.type = 'button';
+    if (item.kind === 'reply') {
+      // The draft is the edit box: Accept sends what it says.
+      const draft = node('textarea', 'needs-you-draft'); draft.value = item.payload.text || ''; draft.rows = Math.min(8, Math.max(2, draft.value.split('\n').length));
+      draft.setAttribute('aria-label', `Message to ${who}, you can edit it before you accept`);
+      draft.addEventListener('keydown', event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); accept.click(); } });
+      article.append(draft);
+    } else {
+      article.append(node('p', 'needs-you-what', `Job: ${item.payload.goal}`));
+      if (item.payload.context) article.append(node('p', 'expert-hint', item.payload.context));
+      if (item.payload.tell) article.append(node('p', 'needs-you-what', `${who} is told: ${item.payload.tell}`));
+    }
+    const note = node('input', 'needs-you-note'); note.placeholder = `Note to ${item.expert || 'the Expert'} (optional)`; note.maxLength = 2000;
+    note.setAttribute('aria-label', note.placeholder);
+    const skip = node('button', 'ghost-button', 'Skip'); skip.type = 'button'; skip.title = 'Nothing is sent and nobody is told';
+    const reject = node('button', 'secondary-button', 'Reject'); reject.type = 'button';
+    accept.onclick = () => decide(item, 'approve', article); reject.onclick = () => decide(item, 'reject', article); skip.onclick = () => decide(item, 'skip', article);
+    const actions = node('div', 'needs-you-actions'); actions.append(note, skip, reject, accept);
+    const error = node('p', 'needs-you-error'); error.hidden = true; error.setAttribute('role', 'alert');
+    article.append(actions, error);
+    return article;
+  }
+  // Each card is built once and kept while it waits, so a half-typed edit or note survives every refresh.
+  const built = new Map(); const lines = new Map(); let head = null; let more = null;
+  function place(nodes) {
+    const keep = new Set(nodes);
+    for (const child of [...section.children]) if (!keep.has(child)) child.remove();
+    let at = section.firstChild;
+    for (const el of nodes) { if (el === at) at = at.nextSibling; else section.insertBefore(el, at); }
+  }
   function render() {
     if (badge) { badge.textContent = String(items.length); badge.hidden = !items.length; }
     if (!section) return;
     const here = only ? items.filter(only) : items;
-    section.hidden = !here.length; section.replaceChildren();
-    const head = node('div', 'needs-you-head'); head.append(node('h2', '', 'Needs you'));
-    if ('Notification' in window && Notification.permission === 'default') {
-      const allow = node('button', 'secondary-button', 'Notify me'); allow.type = 'button'; allow.onclick = () => Notification.requestPermission().then(render); head.append(allow);
-    }
-    section.append(head);
-    for (const item of showAll ? here : here.slice(0, FIRST_CARDS)) {
-      const card = node('article', 'needs-you-card'); card.dataset.review = item.review_id;
-      // What the owner's own note led to: the owner asked, and the person sees nothing until Approve.
-      const mine = Boolean(item.asked_by_owner);
-      card.append(node('p', 'needs-you-from', `${mine ? 'For ' : ''}${item.from.name || 'Someone'} · ${item.channel || 'Chat'} · ${age(item.created_at)} · ${item.expert}`));
-      if (item.asked) card.append(node('p', 'needs-you-asked', mine ? `Your note: “${item.asked}”` : `Asked: “${item.asked}”`));
-      if (item.reason) card.append(node('p', 'needs-you-reason', `Why it asks: ${item.reason}`));
-      const what = item.kind === 'reply' ? `Will send: ${item.payload.text}` : `Will start a job: ${item.payload.goal}`;
-      card.append(node('p', 'needs-you-what', what));
-      if (item.kind === 'job' && item.payload.context) card.append(node('p', 'expert-hint', item.payload.context));
-      if (item.kind === 'job' && item.payload.tell) card.append(node('p', 'needs-you-what', `Will tell the person: ${item.payload.tell}`));
-      const note = node('input'); note.placeholder = 'Note for the expert (optional)'; note.maxLength = 2000;
-      const approve = node('button', 'primary-button', 'Approve'); approve.type = 'button';
-      const reject = node('button', 'secondary-button', 'Reject'); reject.type = 'button';
-      const buttons = [approve, reject];
-      approve.onclick = () => decide(item, 'approve', note.value, buttons); reject.onclick = () => decide(item, 'reject', note.value, buttons);
-      const actions = node('div', 'needs-you-actions'); actions.append(note, approve, reject);
-      const error = node('p', 'needs-you-error'); error.hidden = true; error.setAttribute('role', 'alert');
-      card.append(actions, error); section.append(card);
-    }
+    const results = done.filter(entry => !here.some(item => item.review_id === entry.id));
+    const shown = showAll ? here : here.slice(0, FIRST_CARDS);
+    const keyOf = item => item.review_id + ':' + item.payload_digest;
+    const keys = new Set(shown.map(keyOf));
+    for (const key of [...built.keys()]) if (!keys.has(key)) built.delete(key);
+    for (const id of [...lines.keys()]) if (!results.some(entry => entry.id === id)) lines.delete(id);
+    let added = false;
+    const cards = shown.map(item => {
+      if (!built.has(keyOf(item))) { built.set(keyOf(item), card(item)); added = true; }
+      const el = built.get(keyOf(item)); const meta = el.querySelector('.needs-you-meta');
+      if (meta) meta.textContent = ` · ${item.channel || 'Chat'} · ${age(item.created_at)}`;
+      return el;
+    });
+    const doneNodes = results.map(entry => { if (!lines.has(entry.id)) lines.set(entry.id, node('p', 'needs-you-done', entry.text)); return lines.get(entry.id); });
+    const extra = [];
     if (!showAll && here.length > FIRST_CARDS) {
-      const more = node('button', 'secondary-button needs-you-more', `Show all ${here.length}`); more.type = 'button';
-      more.onclick = () => { showAll = true; render(); section.querySelectorAll('.needs-you-card')[FIRST_CARDS]?.querySelector('input')?.focus(); };
-      section.append(more);
+      if (!more) { more = node('button', 'secondary-button needs-you-more'); more.type = 'button'; more.onclick = () => { showAll = true; render(); }; }
+      more.textContent = `Show all ${here.length}`; extra.push(more);
     }
+    if (!head) { head = node('div', 'needs-you-head'); head.append(node('h2', '', 'Needs you')); }
+    // In Chat the newest card is last, beside the message box, as the newest message would be; Activity lists newest first.
+    const nodes = inline ? [...extra, ...doneNodes, ...cards.reverse()] : [...(here.length ? [head] : []), ...doneNodes, ...cards, ...extra];
+    const atEnd = inline && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 160;
+    section.hidden = !here.length && !results.length;
+    place(nodes);
+    // Someone reading the end of the chat sees a new card arrive there.
+    if (atEnd && added) window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
   }
+  /** Whether this request's card is in front of the owner now: this window, focused, and the card in view. */
+  function inFront(item) {
+    if (!section || document.visibilityState !== 'visible' || !document.hasFocus()) return false;
+    const el = section.querySelector(`[data-review="${item.review_id}"]`);
+    if (!el || !(el.checkVisibility ? el.checkVisibility() : el.offsetParent !== null)) return false;
+    const box = el.getBoundingClientRect(); return box.bottom > 0 && box.top < window.innerHeight;
+  }
+  // A new request reaches the owner as a system notification whenever its card is not in front of them.
+  // The browser asks for permission once, at the owner's first click or key on any page.
+  const askOnce = () => { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {}); };
+  document.addEventListener('pointerdown', askOnce, { once: true, capture: true });
+  document.addEventListener('keydown', askOnce, { once: true, capture: true });
   function announce(item) {
-    const text = `${item.expert} asks you first · ${item.from.name || 'Someone'} on ${item.channel || 'Chat'}`;
-    toast.replaceChildren(node('span', '', text));
-    // Open goes to the chat it waits in, where the card shows beside the conversation.
-    const open = node('a', 'secondary-button', 'Open');
-    open.href = item.conversation_id ? '/conversation?id=' + encodeURIComponent(item.conversation_id) : '/#activity';
-    toast.append(open); toast.hidden = false;
-    setTimeout(() => { toast.hidden = true; }, 12000);
-    if ('Notification' in window && Notification.permission === 'granted' && document.visibilityState !== 'visible') {
-      try { new Notification('xPerfect: Needs you', { body: text }); } catch { /* The in-page pop-up remains. */ }
-    }
+    if (inFront(item) || !('Notification' in window) || Notification.permission !== 'granted') return;
+    const draft = item.kind === 'reply' ? item.payload.text : item.payload.goal;
+    try {
+      const shown = new Notification(`${item.expert || 'Your Expert'} asks you first`, {
+        body: `For ${item.from.name || 'someone'} on ${item.channel || 'Chat'}: ${String(draft || '').slice(0, 160)}`, tag: item.review_id });
+      shown.onclick = () => { window.focus(); location.href = chatOf(item); shown.close(); };
+    } catch { /* The card and the count still show it. */ }
   }
   // Things to know, not to act on: a backup took over, or a limit stopped a reply.
   let recent = null; let tick = 0;
@@ -408,11 +475,18 @@ export function initNeedsYou({ request = libraryRequest, mount = null, tab = nul
   async function refresh() {
     try {
       items = (await request('/api/expert-reviews?state=pending')).items || [];
-      for (const item of items) { if (!seen.has(item.review_id)) { seen.add(item.review_id); if (!first) announce(item); } }
-      first = false; render();
+      const fresh = items.filter(item => !seen.has(item.review_id)); fresh.forEach(item => seen.add(item.review_id));
+      render();
+      // Told after the cards are drawn, so a card already in front of the owner raises no notification.
+      if (!first) fresh.forEach(announce);
+      first = false;
     } catch { /* Keep the last known list; the next refresh retries. */ }
     if (tick++ % 4 === 0) void refreshNotices();
   }
-  void refresh(); setInterval(refresh, 4000);
+  // Often while the page is in front, rarely behind; at once when the owner comes back.
+  let timer = 0;
+  const again = () => { clearTimeout(timer); timer = setTimeout(async () => { await refresh(); again(); }, document.visibilityState === 'visible' ? 1500 : 6000); };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { void refresh(); again(); } });
+  void refresh(); again();
   return { refresh, render };
 }

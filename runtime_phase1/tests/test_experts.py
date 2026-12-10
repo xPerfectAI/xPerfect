@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from workers_projects_runtime.api import create_app
 from workers_projects_runtime.coordinator import CoordinatorConfig, ExpertBinding, Route, canonical
 from workers_projects_runtime.channels import InboundMessage
+from workers_projects_runtime.experts_api import ReviewDecisionInput
 from workers_projects_runtime.experts import (TELL_RELAY, ExpertError, ExpertSpec, ExpertTeam, ExpertRole, default_spec,
                                               expert_tool_manifest)
 
@@ -556,6 +557,84 @@ def test_a_decision_before_the_outbox_pass_never_lets_the_turns_own_reply_out(ap
     assert not any("SYNTHETIC-OWN-REPLY" in text for text in sent)
     assert sent == (["SYNTHETIC-SHOWN-TEXT"] if decision == "approve" else [])
     assert scalar(application, "SELECT count(*) FROM coordinator_turns WHERE origin='owner_checking'") == 0
+
+
+def test_accept_sends_the_owners_edit_and_the_expert_hears_it_once(app):
+    # Accept with an edit: the owner's words leave instead of the draft; the request keeps its identity and its draft.
+    application, client = app
+    expert = create_expert(client, ask_me_first="auto")
+    channel = connected_channel(application, client, expert)
+    experts = application.state.experts
+    accepted = client.post(f"/v1/channels/{channel['binding_id']}/inbound", json=message("act-1")).json()
+    cid = accepted["conversation_id"]
+    owner = scalar(application, "SELECT owner_id FROM expert_conversations")
+    experts.ask_owner("local", owner, cid, reason="Unusual request", reply="SYNTHETIC-DRAFT",
+                      idempotency_key="ask-1", source_turn_id=accepted["turn_id"])
+    finish_turn(application, cid, accepted["turn_id"], "Checking with my owner.")
+    review = experts.reviews("local", owner)[0]
+    with pytest.raises(ExpertError):
+        experts.decide("local", owner, review["review_id"], decision="reject", expected_digest=review["payload_digest"],
+                       text="SYNTHETIC-OWNER-EDIT")
+    with pytest.raises(ExpertError):
+        experts.decide("local", owner, review["review_id"], decision="approve", expected_digest=review["payload_digest"],
+                       text="   ")
+    decided = experts.decide("local", owner, review["review_id"], decision="approve",
+                             expected_digest=review["payload_digest"], text="SYNTHETIC-OWNER-EDIT")
+    assert decided["payload"]["text"] == "SYNTHETIC-DRAFT" and decided["payload"]["sent_text"] == "SYNTHETIC-OWNER-EDIT"
+    assert decided["payload_digest"] == review["payload_digest"]
+    # A retry of the same request by the Expert still finds it, unchanged in identity.
+    again = experts.ask_owner("local", owner, cid, reason="Unusual request", reply="SYNTHETIC-DRAFT",
+                              idempotency_key="ask-1", source_turn_id=accepted["turn_id"])
+    assert again["review_id"] == review["review_id"]
+    application.state.channels.reconcile_once()
+    sent = [item["text"] for item in client.post(f"/v1/channels/{channel['binding_id']}/deliveries/claim").json()["items"]]
+    assert "SYNTHETIC-OWNER-EDIT" in sent and not any("SYNTHETIC-DRAFT" in text for text in sent)
+    # The Expert's next turn is told what the person received, and only that turn.
+    def developer(turn_id):
+        built = scalar(application, "SELECT payload_json FROM coordinator_turns WHERE conversation_id=? AND turn_id=?",
+                       cid, turn_id)
+        assert built, turn_id
+        return next(m["content"] for m in json.loads(built)["messages"] if m["role"] == "developer")
+    later = client.post(f"/v1/channels/{channel['binding_id']}/inbound", json=message("act-2")).json()
+    assert "Your owner edited your last reply before it was sent" in developer(later["turn_id"])
+    assert "SYNTHETIC-OWNER-EDIT" in developer(later["turn_id"])
+    finish_turn(application, cid, later["turn_id"], "Thanks.")
+    third = client.post(f"/v1/channels/{channel['binding_id']}/inbound", json=message("act-3")).json()
+    assert "SYNTHETIC-OWNER-EDIT" not in developer(third["turn_id"])
+
+
+def test_accept_changes_a_held_reply_on_always_and_a_job_cannot_be_edited(app):
+    application, client = app
+    expert, channel, owner, cid, job, accepted = _always_with_held_work(application, client)
+    experts = application.state.experts
+    reviews = {review["kind"]: review for review in experts.reviews("local", owner)}
+    with pytest.raises(ExpertError, match="Only a reply"):
+        experts.decide("local", owner, reviews["job"]["review_id"], decision="approve",
+                       expected_digest=reviews["job"]["payload_digest"], text="A different job")
+    experts.decide("local", owner, reviews["reply"]["review_id"], decision="approve",
+                   expected_digest=reviews["reply"]["payload_digest"], text="SYNTHETIC-HELD-EDIT")
+    application.state.channels.reconcile_once()
+    sent = [item["text"] for item in client.post(f"/v1/channels/{channel['binding_id']}/deliveries/claim").json()["items"]]
+    assert "SYNTHETIC-HELD-EDIT" in sent and not any("SYNTHETIC-HELD-REPLY" in text for text in sent)
+
+
+def test_skip_sends_nothing_starts_nothing_and_tells_no_one(app):
+    application, client = app
+    expert, channel, owner, cid, job, accepted = _always_with_held_work(application, client)
+    experts = application.state.experts
+    turns_before = scalar(application, "SELECT count(*) FROM coordinator_turns")
+    # The page's decision accepts Skip, and an Accept from an older page (no edit) still validates.
+    assert ReviewDecisionInput(decision="skip", expected_digest="0" * 64).decision == "skip"
+    assert ReviewDecisionInput(decision="approve", expected_digest="0" * 64, note="").text is None
+    for review in experts.reviews("local", owner):
+        skipped = experts.decide("local", owner, review["review_id"], decision="skip",
+                                 expected_digest=review["payload_digest"])
+        assert skipped["state"] == "withdrawn" and skipped["decision_note"].startswith("You skipped it")
+    application.state.channels.reconcile_once()
+    sent = [item["text"] for item in client.post(f"/v1/channels/{channel['binding_id']}/deliveries/claim").json()["items"]]
+    assert not any("SYNTHETIC-HELD-REPLY" in text for text in sent)
+    assert experts._job(job["job_id"])["state"] == "withdrawn"
+    assert scalar(application, "SELECT count(*) FROM coordinator_turns") == turns_before  # nobody is told
 
 
 def test_nothing_leaves_a_conversation_stopped_after_its_reply_finished(app, monkeypatch):
@@ -3915,6 +3994,15 @@ def test_the_owners_chat_tells_a_person_through_their_chat_and_only_from_there(a
     assert experts._person_words(framed) == words
     assert experts.tell_person("local", owner, own, person_chat_id=person, message="Tell them the review moved to Friday.",
                                idempotency_key="t1", source_turn_id=turn) == sent
+    # While that chat drafts, the owner's Chat can show it, read from the unfinished note's id (here the stand-in
+    # provider refused the turn, so it is marked running for this check, then finished).
+    with experts.store._connect() as conn:
+        conn.execute("UPDATE coordinator_turns SET blocker='' WHERE conversation_id=? AND turn_id=?", (person, sent["turn_id"]))
+    assert [c["drafting"] for c in experts.chats("local", owner, expert["template_id"])] == [True]
+    with experts.store._connect() as conn:
+        conn.execute("UPDATE coordinator_turns SET blocker='ConnectionError' WHERE conversation_id=? AND turn_id=?",
+                     (person, sent["turn_id"]))
+    assert [c["drafting"] for c in experts.chats("local", owner, expert["template_id"])] == [False]
 
     # What the note leads to waits for the owner, marked with the owner's words, and nothing reaches the person.
     experts.ask_owner("local", owner, person, reason="My owner's note", reply="SYNTHETIC-DRAFT", idempotency_key="a1",

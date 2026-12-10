@@ -1366,10 +1366,11 @@ meaning, and where it works with one plain line about full access on this comput
 scroll. Save makes a new version. Run Project's cards show each Expert's own picture. Manage adds **Chat** (the owner's own conversation with the Expert) and
 **Channels** (Add Teams, Connect with Microsoft's sign-in code shown in the dialog, people who may
 write, people waiting, Install and Test in Teams, Turn off). Activity shows **Needs you** first, with
-a count on the tab, a pop-up on any page and an optional browser notification. With more than three
-waiting it shows the newest three, then one line **Show all N** that opens the rest in place. A request shows who
-asked, where, their words, the reason and exactly what will be sent or started; Approve and Reject
-act from the signed-in page only. Requirements: [Experts on channels](10_Experts_and_Channels.md).
+a count circle on the Activity tab of every page and a system notification when the card is not in
+front of the owner; there is no pop-up. Chat shows the same card at the end of the conversation. With
+more than three waiting it shows the newest three, then one line **Show all N** that opens the rest in
+place. A request shows who asked, where, their words, the reason and exactly what will be sent or
+started, with a reply in an edit box; **Accept**, **Reject** and **Skip** act from the signed-in page only. Requirements: [Experts on channels](10_Experts_and_Channels.md).
 
 The AI choices show each AI's own mark, the same images the Worker pages use, legible in both themes.
 Channels show marks of xPerfect's own: the repository ships no channel brand's logo. An install may
