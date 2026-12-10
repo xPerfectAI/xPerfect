@@ -1,4 +1,4 @@
-.conversation-body { margin: 0; color: var(--text); background: var(--bg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+.conversation-body { margin: 0; color: var(--text); background: var(--bg); font-family: var(--font-sans); }
 .conversation-body * { box-sizing: border-box; }
 .conversation-body [hidden] { display: none !important; }
 :where(.conversation-body a) { color: inherit; text-decoration: none; }

@@ -88,7 +88,7 @@ def test_native_button_styles_reach_app_watch_and_chat_with_existing_tokens():
     assert not re.search(r'\.workspace-tile-more\[open\][^{]*\{[^}]*flex:\s*1 1 100%', styles)
     assert '.action-menu-panel {' in theme
     for name in ['index.html', 'watch.html', 'conversation.html']:
-        assert '/static/theme.css?v=20261024polish1' in (STATIC / name).read_text()
+        assert '/static/theme.css?v=20261210look1' in (STATIC / name).read_text()
     for name in ['app.js', 'watch.js', 'conversation.js']:
         assert "./native-controls.js?v=20261024polish1" in (STATIC / name).read_text()
 
