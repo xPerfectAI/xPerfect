@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from workers_projects_runtime.api import create_app
 from workers_projects_runtime.coordinator import CoordinatorConfig, ExpertBinding, Route, canonical
 from workers_projects_runtime.channels import InboundMessage
-from workers_projects_runtime.experts import ExpertError, ExpertSpec, ExpertTeam, ExpertRole, default_spec
+from workers_projects_runtime.experts import TELL_RELAY, ExpertError, ExpertSpec, ExpertTeam, ExpertRole, default_spec
 
 SPEC = {"instructions": "Synthetic instructions: help with engineering; never share private data.",
         "team": {"talk": {"profile": "claude-code", "effort": "low"}, "coordinate": {"profile": "codex-cli"},
@@ -3862,3 +3862,92 @@ def test_chat_knows_its_expert_and_lists_its_people_by_name_and_channel_only(app
                       source_turn_id=accepted["turn_id"])
     [card] = client.get("/v1/expert-reviews").json()["items"]
     assert (card["conversation_id"], card["lineage_id"]) == (person, expert["lineage_id"])
+
+
+def test_the_owners_chat_tells_a_person_through_their_chat_and_only_from_there(app):
+    """In the owner's own Chat the Expert can reach a person it has a chat with: the owner's note lands in that
+    person's chat with the owner's exact words, and what it drafts waits for approval, on Allow all too. A person's
+    chat cannot reach anyone, and no chat reaches another Expert's people."""
+    application, client = app
+    expert = create_expert(client, ask_me_first="off")
+    experts, channels = application.state.experts, application.state.channels
+    channel = connected_channel(application, client, expert)
+    accepted = client.post(f"/v1/channels/{channel['binding_id']}/inbound", json=message("act-tell")).json()
+    person = accepted["conversation_id"]
+    finish_turn(application, person, accepted["turn_id"], "SYNTHETIC-FIRST-ANSWER")
+    channels.reconcile_once()
+    claim = f"/v1/channels/{channel['binding_id']}/deliveries/claim"
+    assert [d["text"] for d in client.post(claim).json()["items"]] == ["SYNTHETIC-FIRST-ANSWER"]
+    own = client.post(f"/v1/experts/{expert['template_id']}/chat").json()["conversation_id"]
+    words = 'Tell Synthetic Person "the review moved to Friday".'
+    asked = client.post(f"/v1/coordinator/conversations/{own}/turns", json={"idempotency_key": "own-1", "message": words})
+    assert asked.status_code < 300, asked.text
+    turn = asked.json()["turn_id"]
+    owner = scalar(application, "SELECT owner_id FROM expert_conversations")
+
+    # The Expert is told where it is: its owner's own Chat says so, a person's chat does not.
+    def developer(cid, tid):
+        messages = json.loads(scalar(application, "SELECT payload_json FROM coordinator_turns WHERE conversation_id=? "
+                                     "AND turn_id=?", cid, tid))["messages"]
+        return next(m["content"] for m in messages if m["role"] == "developer")
+    assert "This is your owner's own Chat" in developer(own, turn)
+    assert "This is your owner's own Chat" not in developer(person, accepted["turn_id"])
+    [listed] = experts.people("local", owner, own)
+    assert (listed["person_chat_id"], listed["person"], listed["channel"]) == (person, "Synthetic Person", "Teams")
+    sent = experts.tell_person("local", owner, own, person_chat_id=person, message="Tell them the review moved to Friday.",
+                               idempotency_key="t1", source_turn_id=turn)
+    assert (sent["conversation_id"], sent["person"], sent["channel"]) == (person, "Synthetic Person", "Teams")
+    assert sent["turn_id"].startswith("owner-chat-")
+    framed = scalar(application, "SELECT message FROM coordinator_turns WHERE conversation_id=? AND turn_id=?",
+                    person, sent["turn_id"])
+    assert framed.startswith("Note from your owner") and "Synthetic Person does not see this note" in framed
+    # The Expert reads the owner's typed words, then what it noted; the owner sees only their own words.
+    assert experts._frame_body(framed) == words + TELL_RELAY + "Tell them the review moved to Friday."
+    assert experts._person_words(framed) == words
+    assert experts.tell_person("local", owner, own, person_chat_id=person, message="Tell them the review moved to Friday.",
+                               idempotency_key="t1", source_turn_id=turn) == sent
+
+    # What the note leads to waits for the owner, marked with the owner's words, and nothing reaches the person.
+    experts.ask_owner("local", owner, person, reason="My owner's note", reply="SYNTHETIC-DRAFT", idempotency_key="a1",
+                      source_turn_id=sent["turn_id"])
+    [card] = client.get("/v1/expert-reviews").json()["items"]
+    assert (card["conversation_id"], card["state"], card["asked_by_owner"]) == (person, "pending", True)
+    assert card["asked"] == words
+    channels.reconcile_once()
+    assert client.post(claim).json()["items"] == []
+
+    # Only from the owner's own Chat, only to a person's chat, and only to this Expert's people.
+    for call in (lambda: experts.people("local", owner, person),
+                 lambda: experts.tell_person("local", owner, person, person_chat_id=person, message="Hi",
+                                             idempotency_key="t2", source_turn_id=accepted["turn_id"])):
+        with pytest.raises(ExpertError, match="owner's own Chat") as refused:
+            call()
+        assert refused.value.status == 403
+    with pytest.raises(ExpertError, match="No chat with that person"):
+        experts.tell_person("local", owner, own, person_chat_id=own, message="Hi", idempotency_key="t3")
+    other = client.post("/v1/experts", json={"name": "Synthetic Other", "description": "Another.", "expert": SPEC}).json()
+    elsewhere = client.post(f"/v1/experts/{other['template_id']}/chat").json()["conversation_id"]
+    assert experts.people("local", owner, elsewhere) == []
+    with pytest.raises(ExpertError, match="No chat with that person"):
+        experts.tell_person("local", owner, elsewhere, person_chat_id=person, message="Hi", idempotency_key="t4")
+    assert scalar(application, "SELECT count(*) FROM coordinator_turns WHERE conversation_id=? AND turn_id LIKE 'owner-%'",
+                  person) == 1
+
+    # The results of a job the owner's message started carry the words the owner typed; nothing else reaches anyone.
+    with pytest.raises(ExpertError, match="Only a message your owner typed") as refused:
+        experts.tell_person("local", owner, own, person_chat_id=person, message="Hi", idempotency_key="t5")
+    assert refused.value.status == 403
+    job = experts.hand_off("local", owner, own, goal="Check when the review is", idempotency_key="j1", source_turn_id=turn)
+    finish_turn(application, own, turn, "SYNTHETIC-OWN-REPLY")
+    job_cid = experts._job(job["job_id"])["job_conversation_id"]
+    with experts.store._connect() as conn:
+        conn.execute("UPDATE coordinator_turns SET request_id='',blocker='' WHERE conversation_id=?", (job_cid,))
+    finish_turn(application, job_cid, "job-brief", "SYNTHETIC-JOB-RESULT")
+    experts.reconcile_once()
+    results = scalar(application, "SELECT turn_id FROM coordinator_turns WHERE conversation_id=? AND origin='worker_results'", own)
+    assert results and experts.typed_root(own, results) == turn
+    later = experts.tell_person("local", owner, own, person_chat_id=person, message="Tell them it is on Friday at ten.",
+                                idempotency_key="t6", source_turn_id=results)
+    framed = scalar(application, "SELECT message FROM coordinator_turns WHERE conversation_id=? AND turn_id=?",
+                    person, later["turn_id"])
+    assert experts._frame_body(framed) == words + TELL_RELAY + "Tell them it is on Friday at ten."

@@ -264,6 +264,8 @@ EXPERT_TABLES = frozenset({"expert_conversations", "expert_jobs", "expert_review
 # signed-in note and the owner's own No give a turn this id; a person's message never does.
 OWNER_TURN_PREFIX = "owner-"
 OWNER_NOTE_HEADER = "Note from your owner"
+# In a note sent from the owner's own Chat, the owner's typed words come first; what the Expert noted there follows.
+TELL_RELAY = "\n\nWhat you noted in your owner's own Chat:\n"
 
 # An approval not yet carried out: its job still held, or its reply not yet out of its hold. Carrying it out
 # writes exactly that effect, so the effect is the record that it was released (no flag to fall out of step).
@@ -743,6 +745,9 @@ class ExpertService:
         if spec.instructions.strip():
             parts.append("Instructions from your owner:\n" + spec.instructions.strip())
         parts.append(_prompt("expert-ask-" + spec.ask_me_first + ".md").strip())
+        if self.person_chat(conversation["conversation_id"]) is None:
+            # Who writes here is a fact the runtime knows from the record; the Expert should not have to guess it.
+            parts.append(_prompt("expert-owner-chat.md").strip())
         return "\n\n".join(parts)
 
     # ---------------------------------------------------------------- the Queen
@@ -1481,7 +1486,14 @@ class ExpertService:
 
     @staticmethod
     def _person_words(message: str) -> str:
-        """The person's own words (or the owner's note), without the frame added on delivery."""
+        """The person's own words, or the owner's note as the owner wrote it, without the frame added on delivery
+        (and, for a note sent from the owner's own Chat, without what the Expert noted there)."""
+        body = ExpertService._frame_body(message)
+        return body.split(TELL_RELAY, 1)[0] if message.startswith(OWNER_NOTE_HEADER) else body
+
+    @staticmethod
+    def _frame_body(message: str) -> str:
+        """Everything after the frame added on delivery."""
         if message.startswith(("New message from ", OWNER_NOTE_HEADER)) and "\n\n" in message:
             return message.split("\n\n", 1)[1]
         return message
@@ -1679,6 +1691,48 @@ class ExpertService:
                  "person": str(json.loads(row["sender_json"] or "{}").get("name") or "Someone"),
                  "last_at": row["last_at"] or ""} for row in rows]
 
+    def _owner_chat(self, tenant: str, owner: str, conversation_id: str) -> dict:
+        """The owner's own Chat with an Expert, or a refusal: only there may the Expert reach its other chats."""
+        speaker = self.speaker(tenant, owner, conversation_id)
+        if speaker["channel"] != "chat" or speaker.get("binding_id"):
+            raise ExpertError("Only your owner's own Chat with you can reach another person's chat. Nothing was sent.",
+                              status=403)
+        return speaker
+
+    def people(self, tenant: str, owner: str, conversation_id: str) -> list[dict]:
+        """From the owner's own Chat: the people this Expert has a chat with, by name and channel."""
+        speaker = self._owner_chat(tenant, owner, conversation_id)
+        return [{"person_chat_id": item["conversation_id"], "person": item["person"], "channel": item["channel"],
+                 "last_at": item["last_at"]} for item in self.chats(tenant, owner, speaker["lineage_id"])]
+
+    def tell_person(self, tenant: str, owner: str, conversation_id: str, *, person_chat_id: str, message: str,
+                    idempotency_key: str, source_turn_id: str = "") -> dict:
+        """From the owner's own Chat: the owner's note in one person's chat, as if the owner wrote it there. The
+        runtime carries the owner's exact words with it; what the Expert drafts for the person waits for approval."""
+        speaker = self._owner_chat(tenant, owner, conversation_id)
+        try:
+            target = self.speaker(tenant, owner, person_chat_id)
+        except CoordinatorScopeError:
+            target = None
+        person = self.person_chat(person_chat_id) if target else None
+        if not target or target["lineage_id"] != speaker["lineage_id"] or person is None:
+            raise ExpertError("No chat with that person: use a person_chat_id from expert_people. Nothing was sent.",
+                              status=404)
+        message = str(message or "").strip()
+        if not message:
+            raise ExpertError("Say what to tell this person. Nothing was sent.", status=422)
+        # Only what the owner asked in their Chat reaches anyone, with the words they typed.
+        typed = self.typed_root(conversation_id, source_turn_id)
+        if not typed:
+            raise ExpertError("Only a message your owner typed in their Chat, or the results of a job it started, can "
+                              "reach another person. Nothing was sent.", status=403)
+        words = str(self._original_message(conversation_id, typed)).strip()
+        note = words if words == message else f"{words}{TELL_RELAY}{message}"
+        key = "chat-" + hashlib.sha256(
+            "\0".join((conversation_id, source_turn_id, idempotency_key, person_chat_id)).encode()).hexdigest()[:32]
+        sent = self.owner_note(tenant, owner, person_chat_id, key=key, note=note)
+        return {**sent, "person": person["person"], "channel": person["channel"]}
+
     def has_turn(self, conversation_id: str, turn_id: str) -> bool:
         with self.store._connect() as conn:
             return conn.execute("SELECT 1 FROM coordinator_turns WHERE conversation_id=? AND turn_id=?",
@@ -1691,19 +1745,29 @@ class ExpertService:
 
     def owner_root(self, conversation_id: str, turn_id: str, conn: Any = None, _depth: int = 0) -> str:
         """The owner's turn a turn carries on from, or "" when it does not carry on from one."""
+        return self._root(conversation_id, turn_id, conn, _depth, typed=False)
+
+    def typed_root(self, conversation_id: str, turn_id: str) -> str:
+        """In the owner's own Chat: the message the owner typed that a turn carries on from (itself, what it
+        retries, or the turn that started the job whose results it carries), or "" when there is none."""
+        return self._root(conversation_id, turn_id, None, 0, typed=True)
+
+    def _root(self, conversation_id: str, turn_id: str, conn: Any, _depth: int, *, typed: bool) -> str:
         if not turn_id or _depth > 8:
             return ""
-        if turn_id.startswith(OWNER_TURN_PREFIX):
+        if not typed and turn_id.startswith(OWNER_TURN_PREFIX):
             return turn_id
         if conn is None:
             with self.store._connect() as own:
-                return self.owner_root(conversation_id, turn_id, own, _depth)
+                return self._root(conversation_id, turn_id, own, _depth, typed=typed)
         row = conn.execute("SELECT origin,message,retry_of_turn_id FROM coordinator_turns WHERE conversation_id=? "
                            "AND turn_id=?", (conversation_id, turn_id)).fetchone()
         if row is None:
             return ""
+        if typed and row["origin"] == "interactive":
+            return turn_id
         if row["retry_of_turn_id"]:
-            root = self.owner_root(conversation_id, row["retry_of_turn_id"], conn, _depth + 1)
+            root = self._root(conversation_id, row["retry_of_turn_id"], conn, _depth + 1, typed=typed)
             if root:
                 return root
         if row["origin"] != "worker_results":
@@ -1717,7 +1781,7 @@ class ExpertService:
             f"WHERE ev.conversation_id=? AND ev.kind='expert_job_result' AND ev.delivered_turn_id IN ({','.join('?' * len(carried))})",
             (conversation_id, *carried)).fetchall()
         for source in sources:
-            root = self.owner_root(conversation_id, source[0], conn, _depth + 1)
+            root = self._root(conversation_id, source[0], conn, _depth + 1, typed=typed)
             if root:
                 return root
         return ""
@@ -1756,7 +1820,7 @@ class ExpertService:
             conn.execute("BEGIN IMMEDIATE")
             existing = conn.execute("SELECT message FROM coordinator_turns WHERE conversation_id=? AND turn_id=?",
                                     (conversation_id, turn_id)).fetchone()
-            if existing is not None and self._person_words(existing["message"]) != note:
+            if existing is not None and self._frame_body(existing["message"]) != note:
                 raise ExpertError("This note key was already used for a different note")
             closed, _for_good = self.closed_reason(conn, speaker)
             if closed:

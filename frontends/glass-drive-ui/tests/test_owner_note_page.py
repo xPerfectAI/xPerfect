@@ -35,6 +35,8 @@ if ($('note-hint').hidden || !$('note-hint').textContent.includes("Pat doesn't s
 if ($('message').placeholder !== 'Write to Synthetic Expert') throw new Error('placeholder');
 const bubbles = $('messages').children.filter((c) => ['message person', 'message user'].includes(c.className));
 if (bubbles[0].className !== 'message person' || bubbles[1].className !== 'message user' || bubbles[1].textContent !== 'Check the earlier answer.') throw new Error(JSON.stringify(bubbles.map(b => [b.className, b.textContent])));
+// A note sent from the owner's own Chat shows the words the owner typed, not what the Expert noted there.
+if (noteWords(framed.replace('Check the earlier answer.', "Tell Pat hello.\n\nWhat you noted in your owner's own Chat:\nSay hello to Pat.")) !== 'Tell Pat hello.') throw new Error('told note');
 const ended = $('messages').children.filter((c) => c.className === 'message');
 const labels = ended.map((r) => r.children.map((c) => c.textContent));
 if (JSON.stringify(labels) !== JSON.stringify([['Send again'], ['Send again', 'Edit']])) throw new Error(JSON.stringify(labels));

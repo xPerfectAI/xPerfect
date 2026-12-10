@@ -135,7 +135,8 @@ def install_expert_routes(app, experts, principal: Callable[[Request], tuple[Any
     @app.post("/v1/expert-conversations/{conversation_id}/notes")
     def owner_note(conversation_id: str, payload: OwnerNoteInput, request: Request):
         ctx = auth_context(request)
-        # Only the signed-in owner writes in a person's chat: a runtime token, a Worker or the Expert cannot.
+        # Only the signed-in owner writes here: a runtime token or a Worker cannot. The Expert in the owner's own
+        # Chat writes the same note through expert_tell_person, from a message the owner typed there.
         if ctx.auth_mode != "signed_internal_assertion" or "human:confirm" not in ctx.scopes:
             raise HTTPException(403, "Write to the Expert from your signed-in xPerfect page")
         tenant, user = owner(request)
