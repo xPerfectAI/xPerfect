@@ -9437,6 +9437,69 @@ def test_elected_fallback_preserves_actual_model_in_live_completion_and_replay(t
     assert completed['model'] == fallback_model and completed['glasshive']['requested_model'] == parsed.model
 
 
+class CrossAiFallbackRuntime(StubRuntime):
+    def __init__(self):
+        super().__init__()
+        self.logs = {}
+    def resolve_model(self, profile):
+        # Codex with no configured model runs its own default model, as on the live install.
+        return '' if profile == 'codex-cli' else super().resolve_model(profile)
+    def provider_activity_log(self, worker, run_id):
+        return str(worker['profile']), self.logs.get(run_id, '')
+
+
+def test_a_codex_fallback_on_its_usual_model_completes_a_claude_turn(tmp_path, monkeypatch):
+    """9 Dec live: a Claude chat at its limit continued on Codex's usual model, which asked the owner through its
+    tool and answered; the turn still failed as invalid Agent Builder control output.
+
+    Codex's usual model is the catalog's "codex-cli:native-default", whose native model is empty (no -m), so its
+    Worker's model is empty; the fallback's identity was checked against the id's text after the colon.
+    """
+    runtime = CrossAiFallbackRuntime()
+    client = _client(tmp_path, monkeypatch, runtime=runtime)
+    provider, store, service = client.app.state.conversation_provider, client.app.state.store, client.app.state.service
+    monkeypatch.setattr(service, 'start_assigned_run', lambda _: None)
+    monkeypatch.setattr(service, '_ensure_worker_processor', lambda _: None)
+    payload = _payload(tmp_path, model='claude-code:opus')
+    payload['reasoning_effort'] = 'low'
+    payload['metadata'].update(surface='coordinator', fallback_model='codex-cli:native-default',
+                               fallback_reasoning_effort='low')
+    parsed = ChatCompletionRequest.model_validate(payload)
+    primary = provider.start(parsed)
+    contract = provider._saved_completion_contract(primary)
+    assert (contract['model'], contract['graph_control'], contract['delivery_control']) == ('claude-code:opus', None, None)
+    store.update_run(primary['run_id'], state='failed', failure_class='provider_rate_limited',
+                     failure_retryable=1, failure_structured=1, retry_attempts=0, output_text='')
+    elected = provider._sync(primary)
+    assert elected['fallback_state'] == 'started' and elected['fallback_from_run_id'] == primary['run_id']
+    run = store.get_run(elected['run_id'])
+    worker = store.get_worker(run['worker_id'])
+    assert (worker['profile'], worker['model']) == ('codex-cli', '')
+    answer = 'Synthetic answer: checking with the owner first.'
+    runtime.logs[run['run_id']] = '\n'.join(map(json.dumps, [
+        {'type': 'thread.started', 'thread_id': '01900000-0000-7000-8000-000000000009'},
+        {'type': 'turn.started'},
+        {'type': 'item.completed', 'item': {'id': 'item_0', 'type': 'agent_message', 'text': 'Synthetic first words.'}},
+        {'type': 'item.started', 'item': {'id': 'item_1', 'type': 'mcp_tool_call', 'server': 'xperfect-expert',
+                                          'tool': 'expert_ask_owner', 'arguments': {'question': 'Synthetic question?'},
+                                          'result': None, 'error': None, 'status': 'in_progress'}},
+        {'type': 'item.completed', 'item': {'id': 'item_1', 'type': 'mcp_tool_call', 'server': 'xperfect-expert',
+                                            'tool': 'expert_ask_owner', 'arguments': {'question': 'Synthetic question?'},
+                                            'result': {'content': [{'type': 'text', 'text': '{"asked": true}'}]},
+                                            'error': None, 'status': 'completed'}},
+        {'type': 'item.completed', 'item': {'id': 'item_2', 'type': 'agent_message', 'text': answer}},
+        {'type': 'turn.completed', 'usage': {'input_tokens': 100, 'cached_input_tokens': 0, 'output_tokens': 20}},
+    ]))
+    store.update_run(run['run_id'], state='completed', output_text=answer)
+    final = provider._sync(store.get_provider_request(elected['request_id']))
+    assert final['state'] == 'completed', store.get_run(run['run_id'])['failure_class']
+    canonical = json.loads(final['response_json'])
+    assert canonical['model'] == 'codex-cli:native-default'
+    assert canonical['glasshive']['requested_model'] == 'claude-code:opus'
+    assert canonical['choices'][0]['message']['content'] == answer
+    assert provider.response_payload(final, store.get_run(run['run_id']), parsed) == canonical
+
+
 @pytest.mark.parametrize('invalid', ['unelected', 'wrong_model', 'foreign_owner', 'foreign_worker', 'wrong_run', 'wrong_native_model'])
 def test_elected_fallback_model_projection_keeps_current_authority_fences(tmp_path, monkeypatch, invalid):
     provider, store, runtime, parsed, elected, run = _elected_fast_fallback(tmp_path, monkeypatch, 'grok-build:grok-4.7')

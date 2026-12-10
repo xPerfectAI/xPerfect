@@ -400,7 +400,8 @@ def classify_cli_failure(
         return core_proxy_failure
     if terminal_result is not None:
         return _classify_terminal_native_provider_error(
-            terminal_result, diagnostic_summary=terminal_diagnostic
+            terminal_result, diagnostic_summary=terminal_diagnostic,
+            reset_at=_terminal_provider_reset_at(terminal_result, stdout, stderr),
         )
     if _structured_provider_auth_projection_unavailable(stdout, stderr):
         return FailureClassification(
@@ -1606,16 +1607,8 @@ def _latest_native_attempt(stdout: str, stderr: str) -> tuple[str, str]:
 _PROVIDER_RESET_MAX_AHEAD_S = 400 * 86_400
 
 
-def _terminal_provider_reset_at(
-    terminal_result: dict[str, Any], *, now: datetime | None = None
-) -> str:
-    """The reset time the final native result states for the limit that rejected it, or "".
-
-    Claude Code gives it as ``api_error_params.rate_limit_info.resetsAt`` (epoch seconds) with the
-    status ``rejected``. Only that typed field of the trusted terminal result is read, never its
-    words. A time that has passed, or is more than 400 days ahead, is not a reset time.
-    """
-    params = terminal_result.get("api_error_params")
+def _rate_limit_reset_at(params: object, now: datetime | None = None) -> str:
+    """``rate_limit_info.resetsAt`` (epoch seconds) of a rejected limit, as an ISO time, or ""."""
     info = params.get("rate_limit_info") if isinstance(params, dict) else None
     if not isinstance(info, dict) or info.get("status") != "rejected":
         return ""
@@ -1628,10 +1621,44 @@ def _terminal_provider_reset_at(
     return datetime.fromtimestamp(reset, tz=timezone.utc).isoformat()
 
 
+def _terminal_provider_reset_at(
+    terminal_result: dict[str, Any], *texts: str, now: datetime | None = None
+) -> str:
+    """The reset time the provider states for the limit that ended the final native result, or "".
+
+    Claude Code states it as ``api_error_params.rate_limit_info`` on the API-error message that the
+    final result reports (``is_api_error_message``, with the result's API error status and native
+    session); a result may also carry it itself. Only those typed fields are read, never words. A
+    time that has passed, or is more than 400 days ahead, is not a reset time.
+    """
+    status = terminal_result.get("api_error_status")
+    sources: list[dict[str, Any]] = [terminal_result]
+    for text in texts:
+        for line in str(text or "").splitlines():
+            raw = line.strip()
+            if not raw.startswith("{") or '"is_api_error_message"' not in raw:
+                continue
+            try:
+                event = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if (isinstance(event, dict) and event.get("type") == "assistant"
+                    and event.get("is_api_error_message") is True and status is not None
+                    and event.get("api_error_status") == status
+                    and event.get("session_id") == terminal_result.get("session_id")):
+                sources.insert(1, event)  # the latest message comes right after the result itself
+    for source in sources:
+        reset = _rate_limit_reset_at(source.get("api_error_params"), now)
+        if reset:
+            return reset
+    return ""
+
+
 def _classify_terminal_native_provider_error(
     terminal_result: dict[str, Any],
     *,
     diagnostic_summary: str,
+    reset_at: str = "",
 ) -> FailureClassification:
     """Classify the final provider attempt without inheriting stale earlier failures."""
 
@@ -1688,7 +1715,7 @@ def _classify_terminal_native_provider_error(
             diagnostic_summary=diagnostic_summary,
             structured=True,
             provider_event_source="provider_native",
-            retry_at=_terminal_provider_reset_at(terminal_result),
+            retry_at=reset_at,
         )
     if 429 in statuses or codes & _STRUCTURED_RATE_LIMIT_CODES:
         return FailureClassification(
@@ -1704,7 +1731,7 @@ def _classify_terminal_native_provider_error(
             diagnostic_summary=diagnostic_summary,
             structured=True,
             provider_event_source="provider_native",
-            retry_at=_terminal_provider_reset_at(terminal_result),
+            retry_at=reset_at,
         )
     if codes & _STRUCTURED_PROVIDER_MODEL_CODES:
         return _model_access_failure(diagnostic_summary)
