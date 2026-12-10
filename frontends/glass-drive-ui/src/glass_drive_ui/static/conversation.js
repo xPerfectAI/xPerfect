@@ -100,6 +100,10 @@ const notesPath = () => `/api/expert-conversations/${encodeURIComponent(conversa
 function noteWords(message) {
   return String(message || '').startsWith('Note from your owner') && message.includes('\n\n') ? message.slice(message.indexOf('\n\n') + 2) : message;
 }
+// A person's message arrives framed with who wrote, where and when; the page shows their own words.
+function personWords(message) {
+  return String(message || '').startsWith('New message from ') && message.includes('\n\n') ? message.slice(message.indexOf('\n\n') + 2) : message;
+}
 function showPersonChat(chat) {
   $('note-hint').hidden = !chat;
   $('note-hint').textContent = chat ? `You're writing to ${chat.expert} as its owner. ${chat.person} doesn't see this. Anything for ${chat.person} waits for your Approve.` : '';
@@ -275,7 +279,7 @@ function render(snapshot) {
   const messages=[];
   for (const turn of snapshot.turns) {
     if (turn.origin === 'interactive') messages.push(!personChat ? node('div',turn.message,'message user')
-      : turn.from_owner ? node('div',noteWords(turn.message),'message user') : node('div',turn.message,'message person'));
+      : turn.from_owner ? node('div',noteWords(turn.message),'message user') : node('div',personWords(turn.message),'message person'));
     if (turn.response_json) {
       const response=JSON.parse(turn.response_json);
       for (const choice of response.choices || []) if (choice.message?.content) messages.push(assistantMessage(choice.message.content));
