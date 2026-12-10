@@ -169,7 +169,8 @@ reply to it; the reply is shown on the page.
   job it started (and their retries), a withdrawal when Off is switched on, and the "checking" line
   are all kept off the channel. This is read from ids and records, not from words.
 - A new message typed into a person's chat by any other route is refused (`409`), because its
-  answer would go straight to the person. Retrying a saved message works as before.
+  answer would go straight to the person. A person's own failed message keeps **Send again**: it runs
+  again through the existing retry (`/turns/{id}/retry`), and its answer goes to that person.
 
 ### What this protects, plainly
 

@@ -178,6 +178,10 @@ function render(snapshot) {
           : api(`${base}/${encodeURIComponent(conversationId)}/turns`,'POST',{idempotency_key:resendKey,message:turn.message})));
       }
       if (resendable) ended.append(action('Edit',async () => {$('message').value=noteWords(turn.message);$('message').focus();autoResizeMessage();}));
+      // The person's own message runs again as it was, through the retry that keeps it: the answer goes to them.
+      if (!resendable && !endedSetupRequired.has(turn.blocker) && !snapshot.turns.some((item) => item.retry_of_turn_id===turn.turn_id)) {
+        ended.append(action('Send again',() => api(`${base}/${encodeURIComponent(conversationId)}/turns/${encodeURIComponent(turn.turn_id)}/retry`,'POST')));
+      }
       messages.push(ended);
     } else if (turn.origin === 'interactive' && turn.blocker && !turn.response_json && turn.retry_after_at) {
       messages.push(node('div',`${blockerMessage(turn.blocker)} Your message is saved and will start automatically.`,'message'));
