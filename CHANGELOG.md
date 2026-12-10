@@ -32,6 +32,22 @@ xPerfect is licensed under [Apache 2.0](LICENSE); this does not change GlassHive
 
 [Visual user guide](https://www.xperfect.ai/docs/) · [Website changelog](https://www.xperfect.ai/changelog/)
 
+## 2026-12-10 — Tell your expert something about one person. Only what you approve reaches them.
+
+> **Summary:** Open the chat of someone who messages your expert and write to the expert yourself: ask it to check an earlier answer, follow up or apologise. That person does not see your note or the expert's reply to you. Anything the expert wants to send them waits under Needs you until you approve it. A chat that reaches its AI's usage limit now carries on with the expert's current talking AI until the limit resets.
+>
+> **Example:** In Activity, open a colleague's line and choose Open chat. Write "Check your last answer to them and draft a short apology. Let me see it first." The expert checks with its usual tools, and Needs you shows who it is for, your note and exactly what would be sent. Approve sends that text. Reject with a note asks for another try, and your colleague hears nothing.
+>
+> **Topics:** Experts, Work control, Reliability
+
+- **Benefit:** Correct or follow up with someone your expert talks to, from the chat you already have, and nothing reaches them until you approve it.
+- **Benefit:** A conversation keeps going when its AI reaches a usage limit, instead of failing on each message until the limit resets.
+
+- **Added:** A note to the expert from one person's chat. The page says who you are writing to and that the person does not see it. The expert works on your note with its usual tools and Workers, and a job it starts for your note reports back to you, not to the person. What it wants to send that person waits under Needs you, marked with who it is for and your note, whatever Ask me first is set to; Approve sends exactly that text, and Reject with a note asks it to try again while nothing is sent. Only a signed-in owner session can write a note (`POST /v1/expert-conversations/{id}/notes`). Not yet covered: when a job from your note and a job from the person's own message finish together, the expert's combined answer is not sent to that person.
+- **Fixed:** A new message typed into a person's chat page was answered in that chat, and the answer was sent to that person like any other reply. The page now writes a note instead, and a new message sent into a person's chat any other way is refused. A person's own failed message keeps Send again, which runs their words again and answers them; Edit is not offered, since the words are theirs.
+- **Improved:** A chat keeps the AI it started with. At a usage limit it falls back to the expert's current talking AI, then that AI's backup, preferring another AI over another model of the same one. The talking AI stands in only when it and the chat both use this computer's own sign-in. A job keeps its coordinator's backup. Not yet covered: the short lines Ask me first writes with every tool off, such as the line that the expert is checking with you, do not fall back yet.
+- **Fixed:** A Claude Code limit now waits until the reset time Claude states, instead of a short default pause after which the next message failed again. A turn that started on Claude and finished on a Codex fallback now completes, instead of failing as invalid output.
+
 ## 2026-11-25 — Set up an expert on one page. See who asked what, where and when.
 
 > **Summary:** Set up an expert on its own page in Run Project's style: what it does and its picture first, then its identity instructions, its knowledge, and an AI team you choose by mark and name from the models in your install's catalog. Activity shows one line for each message or run: which expert or Worker, on which channel, by whom, a short preview of what they asked, a plain status and the time. A prepared, idle host Worker is accepted while the computer's work slots are full, and a usage limit on one provider account no longer holds Workers on another account.
