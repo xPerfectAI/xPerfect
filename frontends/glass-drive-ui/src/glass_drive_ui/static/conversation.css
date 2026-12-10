@@ -121,3 +121,9 @@
 .chat-drafting-line::after { content: ""; display: inline-block; width: 1.2em; text-align: left; animation: chat-drafting-dots 1.2s steps(4, end) infinite; }
 @keyframes chat-drafting-dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
 @media (prefers-reduced-motion: reduce) { .chat-drafting-line::after { animation: none; content: "…"; } }
+/* The card in the conversation: its draft is a field, Accept is the main button, Skip the quietest. */
+.conversation-body .needs-you-draft { min-height: 64px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--control-bg); font-size: 15px; }
+.conversation-body .needs-you-actions .primary-button { border-color: var(--button-bg); color: var(--button-text); background: var(--button-bg); font-weight: 600; }
+.conversation-body .needs-you-actions .primary-button:hover { filter: brightness(1.06); }
+.conversation-body .needs-you-actions .ghost-button { border-color: transparent; color: var(--muted); background: transparent; }
+.conversation-body .needs-you-actions .ghost-button:hover { color: var(--text); background: var(--control-hover); }

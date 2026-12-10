@@ -131,7 +131,7 @@ assert.equal(assistantMessage('Hello', true).cls, 'message assistant writing');
 assert.equal(assistantMessage('Hello').cls, 'message assistant');
 """)
     page = (STATIC / 'conversation.html').read_text()
-    assert 'conversation.js?v=20261210card1' in page and 'conversation.css?v=20261210card1' in page
+    assert 'conversation.js?v=20261210card2' in page and 'conversation.css?v=20261210card2' in page
 
 
 def test_connection_details_explain_the_account_without_exposing_protocol_ids():
