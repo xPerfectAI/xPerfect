@@ -3830,3 +3830,35 @@ def test_on_always_ask_the_owners_note_is_not_held_and_its_draft_waits_for_the_o
     experts.decide("local", owner, asked["review_id"], decision="approve", expected_digest=reviews[0]["payload_digest"])
     application.state.channels.reconcile_once()
     assert [d["text"] for d in client.post(f"/v1/channels/{channel['binding_id']}/deliveries/claim").json()["items"]] == ["SYNTHETIC-DRAFT"]
+
+
+def test_chat_knows_its_expert_and_lists_its_people_by_name_and_channel_only(app):
+    """Chat shows whose chat it is and filters by channel and person; the list holds names and channels, never
+    anyone's words, and each card says which chat it waits in."""
+    application, client = app
+    expert = create_expert(client)
+    experts = application.state.experts
+    own = client.post(f"/v1/experts/{expert['template_id']}/chat").json()["conversation_id"]
+    channel = connected_channel(application, client, expert)
+    accepted = client.post(f"/v1/channels/{channel['binding_id']}/inbound",
+                           json=message("act-chats", text="SYNTHETIC-PRIVATE-WORDS")).json()
+    person = accepted["conversation_id"]
+
+    mine = client.get(f"/v1/coordinator/conversations/{own}").json()
+    assert mine["expert_chat"] == {"lineage_id": expert["lineage_id"], "expert": "Synthetic Expert",
+                                   "channel": "chat", "person": ""}
+    assert "person_chat" not in mine
+    theirs = client.get(f"/v1/coordinator/conversations/{person}").json()["expert_chat"]
+    assert (theirs["lineage_id"], theirs["channel"], theirs["person"]) == (expert["lineage_id"], "Teams", PERSON["name"])
+    assert experts.chat_of("not-a-conversation") is None
+
+    for expert_id in (expert["template_id"], expert["lineage_id"]):
+        listed = client.get(f"/v1/experts/{expert_id}/chats").json()["items"]
+        assert [(item["conversation_id"], item["channel"], item["person"]) for item in listed] == [(person, "Teams", PERSON["name"])]
+        assert "SYNTHETIC-PRIVATE-WORDS" not in json.dumps(listed) and own not in json.dumps(listed)
+
+    owner = scalar(application, "SELECT owner_id FROM expert_conversations")
+    experts.ask_owner("local", owner, person, reason="Unusual", reply="SYNTHETIC-REPLY", idempotency_key="ask-chats",
+                      source_turn_id=accepted["turn_id"])
+    [card] = client.get("/v1/expert-reviews").json()["items"]
+    assert (card["conversation_id"], card["lineage_id"]) == (person, expert["lineage_id"])

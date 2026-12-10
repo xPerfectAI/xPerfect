@@ -94,8 +94,10 @@ def test_open_chat_only_from_a_proven_conversation_and_times_in_the_viewers_own_
 def test_needs_you_shows_its_newest_three_and_opens_the_rest_in_place():
     experts = (STATIC / 'experts.js').read_text()
     assert 'const FIRST_CARDS = 3; let showAll = false;' in experts
-    assert 'for (const item of showAll ? items : items.slice(0, FIRST_CARDS)) {' in experts
-    assert "if (!showAll && items.length > FIRST_CARDS) {" in experts and '`Show all ${items.length}`' in experts
+    # A place may show only some cards (Chat shows its Expert's); Activity shows them all.
+    assert 'const here = only ? items.filter(only) : items;' in experts
+    assert 'for (const item of showAll ? here : here.slice(0, FIRST_CARDS)) {' in experts
+    assert "if (!showAll && here.length > FIRST_CARDS) {" in experts and '`Show all ${here.length}`' in experts
     # The count on the tab still counts every waiting request.
     assert 'badge.textContent = String(items.length)' in experts
     # A line's Decide opens the rest first when its request is not among the three.

@@ -31,7 +31,7 @@
 .conversation-body #message { max-height: 360px; resize: none; overflow-y: auto; }
 .conversation-body #message:focus-visible { outline: none; }
 .conversation-body textarea::placeholder, .conversation-body input::placeholder { color: var(--placeholder); opacity: 1; }
-.conversation-body .composer-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.conversation-body .composer-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; }
 .conversation-body #send { min-width: 84px; border-color: var(--button-bg); color: var(--button-text); background: var(--button-bg); font-weight: 600; }
 .conversation-body #send:hover { filter: brightness(1.06); }
 .conversation-body .message.person { align-self: flex-start; max-width: 90%; padding: 16px 20px; border-radius: 16px 16px 16px 4px; background: var(--panel-strong); }
@@ -73,6 +73,32 @@
 .conversation-body #native-controls input:not([type="radio"]):not([type="checkbox"]) { max-width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--control-bg); }
 .conversation-body #native-controls textarea { margin: 12px 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--control-bg); font-size: 14px; }
 .conversation-body #native-controls button { margin: 4px 4px 4px 0; }
+/* Chat with an Expert: whose chat it is, its people by channel, and Ask me first beside Send. */
+.conversation-body .chat-expert-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 24px; margin-bottom: 28px; }
+.conversation-body .chat-expert { position: relative; min-width: 0; max-width: 100%; }
+.conversation-body .chat-expert-switch { display: inline-flex; align-items: center; gap: 12px; max-width: 100%; min-height: 0; padding: 4px 14px 4px 4px; border: 0; border-radius: 999px; background: transparent; text-align: left; }
+.conversation-body .chat-expert-switch[aria-disabled="true"] { cursor: default; }
+.conversation-body .chat-expert-switch[aria-disabled="true"]:hover { background: transparent; }
+.conversation-body .chat-expert-face { display: grid; place-items: center; flex: 0 0 48px; width: 48px; height: 48px; border-radius: 50%; overflow: hidden; background: var(--accent-soft); color: var(--text); font-size: 19px; font-weight: 650; }
+.conversation-body .chat-expert-face img { width: 100%; height: 100%; object-fit: cover; }
+.conversation-body .chat-expert-text { display: grid; gap: 2px; min-width: 0; line-height: 1.25; }
+.conversation-body .chat-expert-text strong { overflow: hidden; font-size: 19px; font-weight: 650; letter-spacing: -.015em; text-overflow: ellipsis; white-space: nowrap; }
+.conversation-body .chat-expert-text small { overflow: hidden; color: var(--muted); font-size: 13px; font-weight: 450; text-overflow: ellipsis; white-space: nowrap; }
+.conversation-body .chat-expert-caret { flex: 0 0 16px; width: 16px; height: 16px; color: var(--muted); }
+.conversation-body .chat-expert-list { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; display: grid; gap: 2px; width: max-content; min-width: 240px; max-width: min(360px, calc(100vw - 32px)); max-height: 340px; overflow: auto; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-strong); box-shadow: var(--shadow-card); }
+.conversation-body .chat-expert-option { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 0; padding: 6px 12px 6px 6px; border: 0; border-radius: 10px; background: transparent; text-align: left; }
+.conversation-body .chat-expert-option .chat-expert-face { flex-basis: 34px; width: 34px; height: 34px; font-size: 14px; }
+.conversation-body .chat-expert-option[aria-current="true"] { background: var(--segment-selected); }
+.conversation-body .chat-filters { display: flex; flex-wrap: wrap; gap: 10px 14px; min-width: 0; }
+.conversation-body .chat-filter { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); font-size: 13px; font-weight: 550; }
+.conversation-body .chat-filter select { max-width: 220px; min-height: 36px; padding: 6px 10px; border: 1px solid var(--control-line); border-radius: var(--radius-control); color: var(--text); background-color: var(--control-bg); font-size: 14px; font-weight: 450; }
+.conversation-body .chat-ask { display: inline-flex; margin-right: auto; padding: 3px; border-radius: 999px; background: var(--control-bg); }
+.conversation-body .chat-ask-option { position: relative; display: inline-flex; align-items: center; padding: 6px 12px; border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 550; white-space: nowrap; cursor: pointer; }
+.conversation-body .chat-ask-option input { position: absolute; opacity: 0; pointer-events: none; }
+.conversation-body .chat-ask-option:has(input:checked) { color: var(--button-text); background: var(--button-bg); }
+.conversation-body .chat-ask-option:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
+.conversation-body .chat-ask-option:has(input:disabled) { cursor: wait; opacity: .7; }
+.conversation-body .needs-you { margin-top: 24px; }
 @media (max-width: 850px) {
   .conversation-body .conversation-layout { display: block; }
   .conversation-body #work { position: static; width: 100%; max-height: none; margin-top: 25px; padding: 20px 0 0; border-left: 0; border-top: 1px solid var(--line); }
@@ -84,6 +110,7 @@
   .conversation-body .chat-heading { align-items: start; gap: 16px; margin-bottom: 24px; }
   .conversation-body .chat-options { grid-template-columns: minmax(0, 1fr); }
   .conversation-body #new-conversation { padding-inline: 10px; }
+  .conversation-body .chat-filter select { max-width: 160px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .conversation-body button { transition: none; }

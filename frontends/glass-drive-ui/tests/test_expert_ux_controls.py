@@ -61,10 +61,16 @@ def test_the_ai_team_offers_every_model_the_install_has_and_keeps_a_saved_one():
 
 def test_needs_you_pops_up_on_every_page_including_the_worker_viewers():
     stamp = re.search(r"experts\.js\?v=(\w+)", (STATIC / 'needs-you.js').read_text()).group(1)
-    for page in ('conversation.html', 'watch.html', 'desktop.html', 'terminal.html'):
+    for page in ('watch.html', 'desktop.html', 'terminal.html'):
         html = (STATIC / page).read_text()
         assert f'src="/static/needs-you.js?v={stamp}"' in html, page
         assert f'href="/static/needs-you.css?v={stamp}"' in html, page
+    # Chat shows the cards beside the conversation, and the pop-up, from its own page script: one poller.
+    chat = (STATIC / 'conversation.html').read_text()
+    assert 'needs-you.js' not in chat and f'href="/static/needs-you.css?v={stamp}"' in chat
+    script = (STATIC / 'conversation.js').read_text()
+    assert f"import {{ initNeedsYou, ASK, CHANNEL_NAMES }} from './experts.js?v={stamp}';" in script
+    assert "const needsYou = initNeedsYou({ mount: $('composer'), notices: false, only: (item) =>" in script
     assert f'href="/static/needs-you.css?v={stamp}"' in (STATIC / 'index.html').read_text()
     # One stamp for every import of the Experts files: a page that still names an older one would keep the old code.
     for path in sorted(STATIC.glob('*')):
@@ -104,7 +110,7 @@ assert.equal(assistantMessage('Hello', true).cls, 'message assistant writing');
 assert.equal(assistantMessage('Hello').cls, 'message assistant');
 """)
     page = (STATIC / 'conversation.html').read_text()
-    assert 'conversation.js?v=20261124stream1' in page and 'conversation.css?v=20261124stream1' in page
+    assert 'conversation.js?v=20261210chat1' in page and 'conversation.css?v=20261210chat1' in page
 
 
 def test_connection_details_explain_the_account_without_exposing_protocol_ids():

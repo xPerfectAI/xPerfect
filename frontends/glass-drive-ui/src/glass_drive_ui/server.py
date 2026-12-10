@@ -3804,6 +3804,10 @@ def create_app(runtime_client: RuntimeClient | None = None) -> FastAPI:
     def expert_chat(request: Request, expert_id: str):
         return _expert_forward(request, "POST", "/v1/experts/" + _recurring_path_id(expert_id, "expert id") + "/chat", {})
 
+    @app.get("/api/experts/{expert_id}/chats")
+    def expert_chats(request: Request, expert_id: str):
+        return _expert_forward(request, "GET", "/v1/experts/" + _recurring_path_id(expert_id, "expert id") + "/chats")
+
     @app.get("/api/experts/{expert_id}/jobs")
     def expert_jobs(request: Request, expert_id: str):
         return _expert_forward(request, "GET", "/v1/experts/" + _recurring_path_id(expert_id, "expert id") + "/jobs")

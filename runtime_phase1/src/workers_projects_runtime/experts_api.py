@@ -84,6 +84,12 @@ def install_expert_routes(app, experts, principal: Callable[[Request], tuple[Any
                          sender={"name": "Owner"})
         return {"conversation_id": speaker["conversation_id"], "lineage_id": speaker["lineage_id"]}
 
+    @app.get("/v1/experts/{expert_id}/chats")
+    def expert_chats(expert_id: str, request: Request):
+        """The Expert's chats with people, for Chat's filter: names and channels only."""
+        tenant, user = owner(request)
+        return {"items": invoke(experts.chats, tenant, user, expert_id)}
+
     @app.get("/v1/experts/{expert_id}/jobs")
     def expert_jobs(expert_id: str, request: Request):
         tenant, user = owner(request)

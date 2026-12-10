@@ -1468,6 +1468,8 @@ class ExpertService:
                 "reason": review["reason"], "payload": json.loads(review["payload_json"]),
                 "payload_digest": review["payload_digest"], "expert": expert["name"] if expert else "",
                 "lineage_id": review["lineage_id"], "channel": speaker["channel"] if speaker else "",
+                # The chat it waits in, so Chat can show it beside that conversation.
+                "conversation_id": review["speaker_conversation_id"],
                 "from": {"name": sender.get("name", ""), "id": sender.get("id", "")},
                 # What the owner's own note led to shows that note, also when a job's results drafted it.
                 "asked": self._person_words(self._original_message(
@@ -1646,6 +1648,36 @@ class ExpertService:
             name = "Expert"
         person = str(json.loads(row["sender_json"] or "{}").get("name") or "This person")
         return {"expert": name, "person": person, "channel": row["channel"]}
+
+    def chat_of(self, conversation_id: str) -> dict | None:
+        """Which Expert a speaking conversation belongs to, and with whom: the owner's own Chat (person "") or one
+        person's chat on a channel. None for any other conversation, a job's included."""
+        with self.store._connect() as conn:
+            row = conn.execute("SELECT lineage_id,tenant_id,owner_id,channel,sender_json,binding_id FROM expert_conversations "
+                               "WHERE conversation_id=? AND role='speaker'", (conversation_id,)).fetchone()
+        if not row:
+            return None
+        try:
+            template = self.latest(row["tenant_id"], row["owner_id"], row["lineage_id"])
+        except ExpertError:
+            return None
+        person = "" if row["channel"] == "chat" or not row["binding_id"] else \
+            str(json.loads(row["sender_json"] or "{}").get("name") or "This person")
+        return {"lineage_id": row["lineage_id"], "expert": str(template.get("name") or "Expert"),
+                "channel": row["channel"], "person": person}
+
+    def chats(self, tenant: str, owner: str, expert_id: str) -> list[dict]:
+        """The Expert's chats with people on its channels, most recent first: names and channels, no message text."""
+        lineage = self.resolve(tenant, owner, expert_id)["lineage_id"]
+        with self.store._connect() as conn:
+            rows = conn.execute(
+                "SELECT c.conversation_id,c.channel,c.sender_json,(SELECT MAX(t.created_at) FROM coordinator_turns t "
+                "WHERE t.conversation_id=c.conversation_id) AS last_at FROM expert_conversations c WHERE c.tenant_id=? "
+                "AND c.owner_id=? AND c.lineage_id=? AND c.role='speaker' AND c.channel<>'chat' AND c.binding_id<>'' "
+                "ORDER BY last_at DESC, c.created_at DESC", (tenant, owner, lineage)).fetchall()
+        return [{"conversation_id": row["conversation_id"], "channel": row["channel"],
+                 "person": str(json.loads(row["sender_json"] or "{}").get("name") or "Someone"),
+                 "last_at": row["last_at"] or ""} for row in rows]
 
     def has_turn(self, conversation_id: str, turn_id: str) -> bool:
         with self.store._connect() as conn:
