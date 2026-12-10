@@ -749,7 +749,24 @@ class ExpertService:
         if self.person_chat(conversation["conversation_id"]) is None:
             # Who writes here is a fact the runtime knows from the record; the Expert should not have to guess it.
             parts.append(_prompt("expert-owner-chat.md").strip())
+        edited = self._owner_edit(conversation["conversation_id"])
+        if edited:
+            # Read from the request's record: the person received the owner's edit, not the Expert's draft.
+            parts.append(_prompt("expert-owner-edit.md").strip() + "\n" + edited)
         return "\n\n".join(parts)
+
+    def _owner_edit(self, conversation_id: str) -> str:
+        """The owner's edit of this conversation's newest approved reply, for the first turn built after it."""
+        with self.store._connect() as conn:
+            row = conn.execute("SELECT payload_json,decided_at FROM expert_reviews WHERE speaker_conversation_id=? "
+                               "AND state='approved' AND kind='reply' ORDER BY decided_at DESC LIMIT 1",
+                               (conversation_id,)).fetchone()
+            if not row:
+                return ""
+            sent = str(json.loads(row["payload_json"]).get("sent_text") or "")
+            heard = conn.execute("SELECT COUNT(*) FROM coordinator_turns WHERE conversation_id=? AND created_at>? "
+                                 "AND payload_json<>''", (conversation_id, row["decided_at"])).fetchone()[0]
+        return sent if sent and not heard else ""
 
     # ---------------------------------------------------------------- the Queen
     def queen(self, tenant: str, owner: str, expert_id: str, *, channel: str = "chat", thread_key: str = "owner",
@@ -1500,10 +1517,14 @@ class ExpertService:
         return message
 
     def decide(self, tenant: str, owner: str, review_id: str, *, decision: str, expected_digest: str,
-               note: str = "") -> dict:
-        """Only the signed-in owner session reaches this; the API checks the human session."""
-        if decision not in {"approve", "reject"}:
-            raise ExpertError("Choose Approve or Reject", status=422)
+               note: str = "", text: str | None = None) -> dict:
+        """Only the signed-in owner session reaches this; the API checks the human session. Accept (approve) may
+        carry the owner's own edit of a reply; Skip closes the request with nothing sent and nobody told."""
+        if decision not in {"approve", "reject", "skip"}:
+            raise ExpertError("Choose Accept, Reject or Skip", status=422)
+        edited = None if text is None else str(text).strip()
+        if edited is not None and (decision != "approve" or not edited):
+            raise ExpertError("Only an accepted reply can carry your edit, and it cannot be empty", status=422)
         with self.store._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             review = conn.execute("SELECT * FROM expert_reviews WHERE review_id=? AND tenant_id=? AND owner_id=?",
@@ -1514,6 +1535,14 @@ class ExpertService:
                 raise ExpertError("This request was already decided or withdrawn", code="expert_review_closed")
             if review["payload_digest"] != expected_digest:
                 raise ExpertError("This request changed. Review it again.", code="expert_review_changed")
+            if decision == "skip":
+                # The one withdraw, with no one told: nothing is sent or started and the Expert is not asked to reply.
+                self._withdraw_in(conn, [dict(review)], "You skipped it. Nothing was sent or started.")
+                skipped = True
+            else:
+                skipped = False
+            if edited is not None and review["kind"] != "reply":
+                raise ExpertError("Only a reply can be edited", status=422)
             # A request that can no longer be honoured is withdrawn for good (the one withdraw); the withdrawal
             # is committed before the owner is told, so it never stays waiting in Needs you.
             refusal = ""
@@ -1532,11 +1561,21 @@ class ExpertService:
                         or job["context"] != payload.get("context", "")):
                     refusal = "This job changed or was stopped. Nothing was started."
             told = ""
-            if refusal:
+            if skipped:
+                refusal = ""
+            elif refusal:
                 self._withdraw_in(conn, [dict(review)], refusal.split(".")[0] + ".")
             else:
                 conn.execute("UPDATE expert_reviews SET state=?,decision_note=?,decided_at=? WHERE review_id=? AND state='pending'",
                              ("approved" if decision == "approve" else "rejected", str(note or "")[:2000], _now(), review_id))
+                payload = json.loads(review["payload_json"])
+                if decision == "approve" and edited is not None and edited != payload.get("text", ""):
+                    # The owner's own words go out instead of the draft. The request keeps its identity (digest), the
+                    # draft stays beside the edit, and a reply already held is changed in the same transaction.
+                    conn.execute("UPDATE expert_reviews SET payload_json=? WHERE review_id=?",
+                                 (canonical({**payload, "sent_text": edited}), review_id))
+                    if self.deliveries is not None:
+                        self.deliveries.replace_held_text(conn, review_id, edited)
                 if decision == "reject":
                     # The no, the job it closes, the reply it drops and the turn that tells the person are one
                     # change: a crash leaves none of them half done.
@@ -1685,12 +1724,14 @@ class ExpertService:
         with self.store._connect() as conn:
             rows = conn.execute(
                 "SELECT c.conversation_id,c.channel,c.sender_json,(SELECT MAX(t.created_at) FROM coordinator_turns t "
-                "WHERE t.conversation_id=c.conversation_id) AS last_at FROM expert_conversations c WHERE c.tenant_id=? "
+                "WHERE t.conversation_id=c.conversation_id) AS last_at,EXISTS(SELECT 1 FROM coordinator_turns t "
+                "WHERE t.conversation_id=c.conversation_id AND t.turn_id LIKE 'owner-%' AND t.response_json='' "
+                "AND t.blocker='') AS drafting FROM expert_conversations c WHERE c.tenant_id=? "
                 "AND c.owner_id=? AND c.lineage_id=? AND c.role='speaker' AND c.channel<>'chat' AND c.binding_id<>'' "
                 "ORDER BY last_at DESC, c.created_at DESC", (tenant, owner, lineage)).fetchall()
         return [{"conversation_id": row["conversation_id"], "channel": row["channel"],
                  "person": str(json.loads(row["sender_json"] or "{}").get("name") or "Someone"),
-                 "last_at": row["last_at"] or ""} for row in rows]
+                 "last_at": row["last_at"] or "", "drafting": bool(row["drafting"])} for row in rows]
 
     def _owner_chat(self, tenant: str, owner: str, conversation_id: str) -> dict:
         """The owner's own Chat with an Expert, or a refusal: only there may the Expert reach its other chats."""

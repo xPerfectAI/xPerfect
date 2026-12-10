@@ -124,8 +124,11 @@ measured on that install.*
 - **Channel** and **Person** narrow the page to one person's chat (see the owner's note below). Their
   list holds names and channels only (`GET /v1/experts/{id}/chats`), never anyone's words. With no
   person chosen, it is the Expert's main chat with its owner.
-- What waits for the owner shows above the message box: every card of this Expert in its main chat
-  (narrowed by **Channel**), and one person's cards in their chat. Approve and Reject work as on Activity.
+- What waits for the owner shows in the conversation itself, at its end, as a card: every card of this
+  Expert in its main chat (narrowed by **Channel**), and one person's cards in their chat. The card works
+  as on Activity. After a decision it becomes one line ("Sent to …", "Skipped. Nothing was sent.").
+- While the Expert drafts in a person's chat from your note, your own Chat shows "(Expert) is drafting
+  for … on …" until the card arrives (read from the unfinished note's id, `drafting` in the chats list).
 - **Ask me first** sits beside Send as three choices: **Always ask**, **Auto** and **Allow all**. A
   change saves the Expert as a new version, as on its page.
 - With no Expert, from a project's Chat link, or after **New chat** in a chat without an Expert, the page
@@ -146,8 +149,16 @@ now (the request is withdrawn).
 
 - A request shows exactly what waits: a reply with its text, or a job with its goal, plus who
   asked, where, when, and the Expert's reason.
-- Approve releases that and nothing else: the runtime sends the reply that was shown, word for
-  word, or starts the job that was shown.
+- Each card has three buttons: **Accept**, **Reject** and **Skip**. A reply's text sits in an edit box.
+  - **Accept** (saved as `approve`) releases that and nothing else: the runtime sends the reply as the
+    box shows it, or starts the job that was shown. If you edited the text, your words go out instead
+    of the draft. The request keeps its identity and its draft (`sent_text` beside `text`). A reply
+    already held is changed in the same step. The Expert's next turn in that chat is told exactly what
+    the person received (`prompts/expert-owner-edit.md`). Only a reply can be edited; a job is
+    accepted as shown.
+  - **Skip** closes the request: nothing is sent or started and nobody is told (it is withdrawn,
+    "You skipped it").
+  - An optional note goes with Reject (or Accept) to the Expert.
 - A changed or stopped job withdraws its request; an old approval then releases nothing.
 - Reject is told to the speaking assistant in a turn with every native tool off; it writes its
   own reply, which goes out directly. The "checking with my owner" line in Always ask is written
@@ -163,11 +174,15 @@ now (the request is withdrawn).
 - Only a signed-in owner session decides (`POST /v1/expert-reviews/{id}/decision` requires the
   page's `human:confirm` assertion, on a local install too). A runtime token, a Worker's run
   authority or the Expert cannot approve. Waiting never approves.
-- Requests appear on Activity under **Needs you**, with a count on the tab, a pop-up on any page
-  and a browser notification when allowed. With more than three waiting, Needs you shows the newest
-  three and one line **Show all N** that opens the rest in place; the count, the pop-up, each card and
-  each decision are unchanged. Each Activity line that waits for the owner leads to its card. The
-  same cards show in Chat, and the pop-up's **Open** goes to the chat the card waits in.
+- Requests appear on Activity under **Needs you** and in Chat, with a count circle on the Activity
+  tab of every page that shows the tabs. There is no pop-up. The page looks for new requests every
+  1.5 seconds while it is in front, and every 6 seconds behind.
+- A new request also arrives as a system notification whenever its card is not in front of you
+  (another page or app, or another chat). Clicking it opens the chat the card waits in. The browser
+  asks for permission once, at your first click or key on any xPerfect page.
+- With more than three waiting, Needs you shows the newest three and one line **Show all N** that
+  opens the rest in place; the count, each card and each decision are unchanged. Each Activity line
+  that waits for the owner leads to its card.
 
 ### The owner's note in a person's chat
 
@@ -183,8 +198,9 @@ reply to it; the reply is shown on the page.
 - The Expert uses its usual tools. A job it starts tells the person nothing and is not held. What it
   wants to send the person goes through `expert_ask_owner` and waits on the usual **Needs you** card,
   marked **For** the person with **Your note**. This holds on Allow all and Auto as well.
-- **Approve** sends exactly what was shown. **Reject** tells the person nothing: the No and its note
-  go back to the Expert as the owner's next note, and its next message waits again.
+- **Accept** sends what the card shows (your edit, if you made one). **Reject** tells the person
+  nothing: the No and its note go back to the Expert as the owner's next note, and its next message
+  waits again. **Skip** drops it: nothing is sent and the Expert is not asked to draft again.
 - Nothing of the note reaches the person by another path: its reply, a retry of it, the results of a
   job it started (and their retries), a withdrawal when Allow all is switched on, and the "checking" line
   are all kept off the channel. This is read from ids and records, not from words.
@@ -205,7 +221,7 @@ answer or ask someone. The Expert reaches only people it already has a chat with
   message you typed, or from the results of a job that message started; anything else is refused.
 - From there everything is as for the owner's note above: the Expert drafts the message in that
   person's chat and it waits on a **Needs you** card, on Allow all too. The card shows in your Chat
-  (above the message box) and in Activity; nothing is sent until you approve it.
+  (at the end of the conversation) and in Activity; nothing is sent until you accept it.
 - Both tools refuse (`403`) in a person's chat: a person cannot reach anyone else through the
   Expert. An Expert reaches only its own people, never another Expert's.
 - A job contacts no one itself. Its coordinator and every Worker are told so (the runtime

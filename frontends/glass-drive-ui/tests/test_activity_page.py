@@ -96,7 +96,7 @@ def test_needs_you_shows_its_newest_three_and_opens_the_rest_in_place():
     assert 'const FIRST_CARDS = 3; let showAll = false;' in experts
     # A place may show only some cards (Chat shows its Expert's); Activity shows them all.
     assert 'const here = only ? items.filter(only) : items;' in experts
-    assert 'for (const item of showAll ? here : here.slice(0, FIRST_CARDS)) {' in experts
+    assert 'const shown = showAll ? here : here.slice(0, FIRST_CARDS);' in experts and 'for (const item of shown) section.append(card(item));' in experts
     assert "if (!showAll && here.length > FIRST_CARDS) {" in experts and '`Show all ${here.length}`' in experts
     # The count on the tab still counts every waiting request.
     assert 'badge.textContent = String(items.length)' in experts

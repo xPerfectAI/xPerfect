@@ -32,15 +32,33 @@
 .needs-you{border:1px solid var(--line-strong);border-radius:14px;padding:14px 16px;margin:0 0 18px;background:var(--panel);display:grid;gap:12px}
 .needs-you-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .needs-you-head h2{margin:0;font-size:1.05rem}
-.needs-you-card{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:6px;min-width:0}
+.needs-you:not(.needs-you-inline) .needs-you-card{border-top:1px solid var(--line);padding-top:12px}
+.needs-you-card{display:grid;gap:8px;min-width:0}
 .needs-you-card p{margin:0;line-height:1.5;overflow-wrap:anywhere}
 .needs-you-more{justify-self:start}
-.needs-you-from{font-size:.8rem;color:var(--muted)}
+.needs-you-from{font-size:.875rem;color:var(--muted)}
+.needs-you-from strong{color:var(--text);font-weight:600}
+.needs-you-meta{color:var(--muted)}
+.needs-you-asked{color:var(--muted);font-size:.9rem}
+.needs-you-reason{font-size:.9rem}
 .needs-you-what{font-weight:600}
-.needs-you-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:4px}
-.needs-you-actions input{flex:1 1 220px;min-width:0}
+.needs-you-draft{display:block;width:100%;min-height:56px;resize:vertical;padding:10px 12px;border:1px solid var(--line-strong);border-radius:12px;background:var(--control-bg);color:var(--text);line-height:1.5;font-size:var(--font-body)}
+.needs-you-draft:focus,.needs-you-note:focus{outline:2px solid color-mix(in srgb,var(--focus) 55%,transparent);outline-offset:1px}
+.needs-you-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.needs-you-actions .needs-you-note{flex:1 1 200px;min-width:0;height:38px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--text)}
+.needs-you-actions button{min-height:38px}
+.needs-you-actions .ghost-button{border:0;background:transparent;color:var(--muted);padding:0 12px;border-radius:10px;cursor:pointer}
+.needs-you-actions .ghost-button:hover{background:var(--surface-hover);color:var(--text)}
 .needs-you-error{color:var(--danger);font-size:.85rem}
-.needs-you-count{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;margin-left:6px;border-radius:999px;background:var(--danger);color:#fff;font-size:.7rem;font-weight:700;vertical-align:middle}
+.needs-you-done{font-size:.875rem;color:var(--muted);margin:0}
+.needs-you-done::before{content:"\2713";margin-right:8px;color:var(--success)}
+/* In Chat the card sits in the conversation itself, at its end, like a message waiting for you. */
+.needs-you-inline{border:0;padding:0;margin:8px 0 12px;background:none;gap:10px}
+.needs-you-inline .needs-you-card{padding:14px 16px;border-radius:16px;background:var(--panel);border:1px solid var(--line);box-shadow:0 1px 2px light-dark(rgba(0,0,0,.04),rgba(0,0,0,.2)),0 12px 32px light-dark(rgba(17,24,39,.06),rgba(0,0,0,.28))}
+@media (prefers-reduced-motion:no-preference){.needs-you-inline .needs-you-card{animation:needs-you-in .22s cubic-bezier(.16,1,.3,1)}}
+@keyframes needs-you-in{from{transform:translateY(6px);opacity:0}to{transform:none;opacity:1}}
+.needs-you-count{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;margin-left:6px;border-radius:999px;background:var(--danger);color:#fff;font-size:.7rem;font-weight:700;line-height:1;vertical-align:middle;font-variant-numeric:tabular-nums}
+@media (max-width:560px){.needs-you-actions .needs-you-note{flex-basis:100%}.needs-you-actions button{flex:1 1 0}}
 .expert-library{display:grid;gap:6px}
 
 .expert-notices { display: grid; gap: 6px; margin: 0 0 18px; }

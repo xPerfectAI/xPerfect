@@ -98,7 +98,7 @@
 .conversation-body .chat-ask-option:has(input:checked) { color: var(--button-text); background: var(--button-bg); }
 .conversation-body .chat-ask-option:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
 .conversation-body .chat-ask-option:has(input:disabled) { cursor: wait; opacity: .7; }
-.conversation-body .needs-you { margin-top: 24px; }
+.conversation-body .needs-you:not(.needs-you-inline) { margin-top: 24px; }
 @media (max-width: 850px) {
   .conversation-body .conversation-layout { display: block; }
   .conversation-body #work { position: static; width: 100%; max-height: none; margin-top: 25px; padding: 20px 0 0; border-left: 0; border-top: 1px solid var(--line); }
@@ -115,3 +115,9 @@
 @media (prefers-reduced-motion: reduce) {
   .conversation-body button { transition: none; }
 }
+
+/* The Expert drafting in a person's chat, shown in the owner's own Chat until its card arrives. */
+.chat-drafting { display: grid; gap: 4px; margin: 4px 0 8px; color: var(--muted); font-size: .9rem; }
+.chat-drafting-line::after { content: ""; display: inline-block; width: 1.2em; text-align: left; animation: chat-drafting-dots 1.2s steps(4, end) infinite; }
+@keyframes chat-drafting-dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+@media (prefers-reduced-motion: reduce) { .chat-drafting-line::after { animation: none; content: "…"; } }

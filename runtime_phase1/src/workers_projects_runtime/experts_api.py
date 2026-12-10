@@ -29,9 +29,11 @@ class ExpertUpdateInput(StrictModel):
 
 
 class ReviewDecisionInput(StrictModel):
-    decision: str = Field(pattern="^(approve|reject)$")
+    decision: str = Field(pattern="^(approve|reject|skip)$")
     expected_digest: str = Field(min_length=64, max_length=64)
     note: str = Field(default="", max_length=2000)
+    # Accept only: the owner's own edit of the reply, sent instead of the draft.
+    text: str | None = Field(default=None, max_length=8000)
 
 
 class OwnerNoteInput(StrictModel):
@@ -127,10 +129,10 @@ def install_expert_routes(app, experts, principal: Callable[[Request], tuple[Any
         # Only a signed-in owner session decides, on this computer too. A runtime
         # token, a Worker's run authority or the Expert itself cannot approve.
         if ctx.auth_mode != "signed_internal_assertion" or "human:confirm" not in ctx.scopes:
-            raise HTTPException(403, "Approve or reject from your signed-in xPerfect page")
+            raise HTTPException(403, "Accept, reject or skip from your signed-in xPerfect page")
         tenant, user = owner(request)
         return invoke(experts.decide, tenant, user, review_id, decision=payload.decision,
-                      expected_digest=payload.expected_digest, note=payload.note)
+                      expected_digest=payload.expected_digest, note=payload.note, text=payload.text)
 
     @app.post("/v1/expert-conversations/{conversation_id}/notes")
     def owner_note(conversation_id: str, payload: OwnerNoteInput, request: Request):

@@ -59,29 +59,50 @@ def test_the_ai_team_offers_every_model_the_install_has_and_keeps_a_saved_one():
     assert "talk: { profile: 'claude-code', account_id: '', backup: null, effort: 'low', model: 'claude-code:haiku' }" in (STATIC / 'experts.js').read_text()
 
 
-def test_needs_you_pops_up_on_every_page_including_the_worker_viewers():
+def test_needs_you_reaches_the_owner_on_every_page_without_a_pop_up():
     stamp = re.search(r"experts\.js\?v=(\w+)", (STATIC / 'needs-you.js').read_text()).group(1)
     for page in ('watch.html', 'desktop.html', 'terminal.html'):
         html = (STATIC / page).read_text()
         assert f'src="/static/needs-you.js?v={stamp}"' in html, page
         assert f'href="/static/needs-you.css?v={stamp}"' in html, page
-    # Chat shows the cards beside the conversation, and the pop-up, from its own page script: one poller.
+    # Chat shows the cards in the conversation itself, from its own page script: one poller.
     chat = (STATIC / 'conversation.html').read_text()
     assert 'needs-you.js' not in chat and f'href="/static/needs-you.css?v={stamp}"' in chat
     script = (STATIC / 'conversation.js').read_text()
     assert f"import {{ initNeedsYou, ASK, CHANNEL_NAMES }} from './experts.js?v={stamp}';" in script
-    assert "const needsYou = initNeedsYou({ mount: $('composer'), notices: false, only: (item) =>" in script
+    assert "const needsYou = initNeedsYou({ mount: $('composer'), notices: false, inline: true, only: (item) =>" in script
     assert f'href="/static/needs-you.css?v={stamp}"' in (STATIC / 'index.html').read_text()
     # One stamp for every import of the Experts files: a page that still names an older one would keep the old code.
     for path in sorted(STATIC.glob('*')):
-        if path.suffix in {'.js', '.html'}:
+        if path.suffix in {'.js', '.html', '.css'}:
             for found in re.findall(r"(?:experts|needs-you)\.(?:js|css)\?v=(\w+)", path.read_text()):
                 assert found == stamp, (path.name, found)
-    # One owner for the pop-up's look, readable on pages without the main theme.
-    assert 'needs-you-toast' not in (STATIC / 'experts.css').read_text()
-    toast = (STATIC / 'needs-you.css').read_text()
-    for token in ('var(--overlay-surface,', 'var(--text,', 'var(--line-strong,', 'prefers-color-scheme:light'):
-        assert token in toast, token
+    # No pop-up anywhere: the card, the count circle on the Activity tab and a system notification instead.
+    source = (STATIC / 'experts.js').read_text()
+    for name in ('experts.js', 'experts.css', 'needs-you.css', 'conversation.js', 'app.js'):
+        assert 'needs-you-toast' not in (STATIC / name).read_text(), name
+    assert "const activity = tab || document.querySelector('.view-tab[href=\"/#activity\"]');" in source
+    assert '<a class="view-tab" href="/#activity">Activity</a>' in chat
+    assert "new Notification(`${item.expert || 'Your Expert'} asks you first`" in source
+    assert "document.addEventListener('pointerdown', askOnce, { once: true, capture: true });" in source
+    assert "document.visibilityState === 'visible' ? 1500 : 6000" in source
+    assert 'var(--danger,' in (STATIC / 'needs-you.css').read_text()
+
+
+def test_a_card_is_accepted_rejected_or_skipped_from_where_it_shows_with_the_reply_editable():
+    source = (STATIC / 'experts.js').read_text()
+    card = re.search(r"  function card\(item\) \{.*?\n  \}\n", source, re.S).group(0)
+    # Three buttons, the least final first; a reply is its own edit box, and Cmd or Ctrl+Enter accepts it.
+    assert "actions.append(note, skip, reject, accept);" in card
+    assert "accept.onclick = () => decide(item, 'approve', article); reject.onclick = () => decide(item, 'reject', article); skip.onclick = () => decide(item, 'skip', article);" in card
+    assert "const draft = node('textarea', 'needs-you-draft'); draft.value = item.payload.text || '';" in card
+    assert "if (event.key === 'Enter' && (event.metaKey || event.ctrlKey))" in card
+    # Only a changed text is sent as the owner's edit; an unchanged Accept sends the old request shape.
+    assert "const edited = decision === 'approve' && draft && text && text !== String(item.payload.text || '').trim();" in source
+    assert "if (edited) body.text = text;" in source
+    # In Chat the card has no heading of its own, and a decided card stays as one line saying what happened.
+    assert "if (!inline && here.length) { const head = node('div', 'needs-you-head');" in source
+    assert "'Skipped. Nothing was sent.'" in source
 
 
 def test_shared_folder_note_shows_once_a_second_person_could_join():
@@ -110,7 +131,7 @@ assert.equal(assistantMessage('Hello', true).cls, 'message assistant writing');
 assert.equal(assistantMessage('Hello').cls, 'message assistant');
 """)
     page = (STATIC / 'conversation.html').read_text()
-    assert 'conversation.js?v=20261210chat1' in page and 'conversation.css?v=20261210chat1' in page
+    assert 'conversation.js?v=20261210card1' in page and 'conversation.css?v=20261210card1' in page
 
 
 def test_connection_details_explain_the_account_without_exposing_protocol_ids():
@@ -486,7 +507,7 @@ def test_the_page_forwards_an_experts_picture_to_the_runtime():
 def test_the_owners_card_shows_the_words_a_held_job_would_send():
     # On Always ask the hand-off's words are part of what the owner approves: they are on the card.
     source = (STATIC / 'experts.js').read_text()
-    assert "if (item.kind === 'job' && item.payload.tell) card.append(node('p', 'needs-you-what', `Will tell the person: ${item.payload.tell}`));" in source
+    assert "if (item.payload.tell) article.append(node('p', 'needs-you-what', `${who} is told: ${item.payload.tell}`));" in source
 
 
 def test_an_ai_not_set_up_on_this_computer_says_so_with_the_way_to_connect_it():

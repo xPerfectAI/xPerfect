@@ -500,8 +500,14 @@ class ChannelService:
             conn.execute("UPDATE channel_deliveries SET state='pending' WHERE delivery_id=?", (held["delivery_id"],))
             self._ready_now(speaker["binding_id"])
         else:
+            payload = json.loads(review["payload_json"])
+            # The owner's edit, when there is one, goes out instead of the draft.
             self._insert_delivery(conn, speaker, "approved-" + review["review_id"], "approved",
-                                  json.loads(review["payload_json"]).get("text", ""), "pending", review["review_id"])
+                                  payload.get("sent_text") or payload.get("text", ""), "pending", review["review_id"])
+
+    def replace_held_text(self, conn, review_id: str, text: str) -> None:
+        """Inside the decision's transaction: a reply held for this request leaves with the owner's edit."""
+        conn.execute("UPDATE channel_deliveries SET text=? WHERE review_id=? AND state='held'", (text, review_id))
 
     def discard_held(self, conn, review_id: str, reason: str) -> None:
         """Inside the caller's transaction: the reply held for this request never leaves its hold."""

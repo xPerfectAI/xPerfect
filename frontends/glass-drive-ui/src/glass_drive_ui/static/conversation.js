@@ -3,7 +3,7 @@ import { readAuthCookie } from './auth-cookies.js?v=20261024cookies1';
 import { renderAccountIdentity } from './account-menu.js?v=20261024polish1';
 import MarkdownIt from './vendor/markdown-it-15.0.3.mjs';
 import { attachNativeControls } from './native-controls.js?v=20261024polish1';
-import { initNeedsYou, ASK, CHANNEL_NAMES } from './experts.js?v=20261210chat1';
+import { initNeedsYou, ASK, CHANNEL_NAMES } from './experts.js?v=20261210card1';
 
 const $ = (id) => document.getElementById(id);
 function autoResizeMessage() {
@@ -204,10 +204,25 @@ function renderFilters() {
   // Nobody to filter by yet: the Expert's own chat is all there is.
   $('chat-filters').hidden=!expertChats.length && !expertChat?.person;
 }
+let chatsDrawn = false;
 async function loadExpertChats() {
-  try { expertChats=(await api(`/api/experts/${encodeURIComponent(expertChat.lineage_id)}/chats`)).items || []; } catch (_) { expertChats=[]; }
-  renderFilters();
+  let next=expertChats;
+  try { next=(await api(`/api/experts/${encodeURIComponent(expertChat.lineage_id)}/chats`)).items || []; } catch (_) { next=expertChats; }
+  const names=(list) => JSON.stringify(list.map((item) => [item.conversation_id,item.person,item.channel]));
+  const changed=!chatsDrawn || names(next)!==names(expertChats);
+  expertChats=next;
+  // The pickers are redrawn only when the people change, so an open picker is not closed under the owner.
+  if (changed) { chatsDrawn=true; renderFilters(); }
+  renderDrafting();
 }
+/** In the owner's own Chat: the Expert drafting in a person's chat now, from your note, before its card arrives. */
+function renderDrafting() {
+  const box=$('drafting'); if (!box) return;
+  const busy=expertChat && !expertChat.person ? expertChats.filter((item) => item.drafting) : [];
+  box.hidden=!busy.length;
+  box.replaceChildren(...busy.map((item) => node('span',`${expertChat.expert} is drafting for ${item.person} on ${channelName(item.channel)}`,'chat-drafting-line')));
+}
+
 async function loadExperts() {
   if (!expertList) { try { expertList=(await api('/api/workspace-templates?state=active')).items || []; } catch (_) { expertList=[]; } }
   const others=expertList.length>1;
@@ -434,6 +449,8 @@ async function refreshNativeControls(snapshot) {
 }
 async function poll() {
   try {await refresh();clearError('poll');} catch (error) {showError(error,'poll');}
+  // In the owner's own Chat, who the Expert is drafting for is read with each refresh.
+  if (expertChat && !expertChat.person && document.visibilityState==='visible') void loadExpertChats();
   if (!closed) timer=setTimeout(poll,1500);
 }
 async function loadProjects() {
@@ -571,7 +588,7 @@ window.visualViewport?.addEventListener('resize', autoResizeMessage);
 autoResizeMessage();
 window.addEventListener('pagehide',()=>{closed=true;clearTimeout(timer);});
 // What waits for the owner shows here too: the Expert's cards in its main chat, one person's in theirs.
-const needsYou = initNeedsYou({ mount: $('composer'), notices: false, only: (item) => Boolean(expertChat)
+const needsYou = initNeedsYou({ mount: $('composer'), notices: false, inline: true, only: (item) => Boolean(expertChat)
   && item.lineage_id === expertChat.lineage_id
   && (expertChat.person ? item.conversation_id === conversationId : !channelFilter || item.channel === channelFilter) });
 $('expert-switch').addEventListener('click',() => {
