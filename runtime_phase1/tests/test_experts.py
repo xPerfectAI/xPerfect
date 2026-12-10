@@ -3785,7 +3785,12 @@ def test_the_owners_note_in_a_persons_chat_reaches_the_person_only_through_an_ap
     again = experts.ask_owner("local", owner, cid, reason="Revised", reply="SYNTHETIC-APOLOGY-2",
                               idempotency_key="a2", source_turn_id=redo)
     review = [r for r in experts.reviews("local", owner) if r["review_id"] == again["review_id"]][0]
-    assert review["asked_by_owner"] is True
+    # The redo's card quotes only the owner's note on the No, found through the rejected request, not the frame.
+    assert review["asked_by_owner"] is True and review["asked"] == "Shorter, and name the right app."
+    # Without a note on the No, it quotes what the rejected request carried on from: the owner's first note.
+    with experts.store._connect() as conn:
+        conn.execute("UPDATE expert_reviews SET decision_note='' WHERE followup_turn_id=?", (redo,))
+    assert experts._asked(cid, redo) == "Apologise to them and check the answer first."
     read = client.get(f"/v1/experts/{expert['template_id']}").json()
     client.patch(f"/v1/experts/{expert['template_id']}",
                  json={"expected_catalog_revision": read["catalog_revision"], "expert": {**read["expert"], "ask_me_first": "off"}})

@@ -42,6 +42,8 @@ class El {
 }
 const elements = {};
 const $ = (id) => (elements[id] ||= new El('div'));
+// Messages sit in rows with their writer's picture, name and time; read the messages themselves.
+const msgs = () => $('messages').children.flatMap((c) => String(c.className).startsWith('chat-row') ? [c.children[1].children[c.children[1].children.length - 1]] : [c]);
 globalThis.document = {createElement:(t)=>new El(t), cookie:'', activeElement:null,documentElement:{scrollHeight:0}};
 const base = '/v1/coordinator/conversations'; const conversationId = 'c1'; let latest = null;
 const states = {};
@@ -50,7 +52,7 @@ globalThis.fetch = async (path, init) => { posts.push([path, JSON.parse(init.bod
 ''' + body + r'''
 const turn = (turn_id, blocker, request_id) => ({turn_id, origin:'interactive', message:`msg ${turn_id}`, blocker, request_id, response_json:''});
 render({turns:[turn('stopped','cancelled','req-1'), turn('failed','failed','req-2'), turn('expired','native_input_expired','req-3'), turn('blocked','provider_unavailable','')], goals:[]});
-const rows = $('messages').children.filter((c) => c.children.length);
+const rows = msgs().filter((c) => c.children.length);
 const text = rows.map((r) => r.textContent);
 const labels = rows.map((r) => r.children[0].textContent);
 if (text[0] !== 'You stopped this reply. Your message is saved.') throw new Error(text[0]);
@@ -69,7 +71,7 @@ await rows[3].children[0].listeners.click();
 if ($('status').textContent) throw new Error('successful later action kept a stale error');
 if (posts.length !== 3 || posts[2][1].idempotency_key !== 'blocked') throw new Error(JSON.stringify(posts));
 render({turns:[turn('failed','failed','req-2'), turn('resend:failed','','req-new')], goals:[]});
-const endedAfterResend = $('messages').children.find((item) => item.textContent === 'The AI could not finish this reply. Your message is saved.');
+const endedAfterResend = msgs().find((item) => item.textContent === 'The AI could not finish this reply. Your message is saved.');
 if (endedAfterResend.children.length !== 1 || endedAfterResend.children[0].textContent !== 'Edit') throw new Error('completed resend still offers duplicate action');
 // A stopped reply no longer shows the running reply's Stop control.
 if ($('stop-response').hidden) throw new Error('active retry lost Stop control');
@@ -77,9 +79,9 @@ if ($('stop-response').hidden) throw new Error('active retry lost Stop control')
 const internal = {turn_id:'internal-result',origin:'worker_results',message:'{"goal_results":[]}',blocker:'failed',request_id:'req-internal',response_json:''};
 const failedGoal = {goal_id:'goal-1',worker_id:'worker-1',run_id:'run-failed',state:'failed',retryable:true,text:'Prepare the document',has_result:false};
 render({turns:[internal],goals:[failedGoal]});
-if ($('messages').children.length !== 1 || $('messages').children[0].textContent.includes('goal_results')) throw new Error('internal result payload leaked');
-if ($('messages').children[0].children[0].textContent !== 'Try combining again') throw new Error('missing result recovery');
-await $('messages').children[0].children[0].listeners.click();
+if (msgs().length !== 1 || msgs()[0].textContent.includes('goal_results')) throw new Error('internal result payload leaked');
+if (msgs()[0].children[0].textContent !== 'Try combining again') throw new Error('missing result recovery');
+await msgs()[0].children[0].listeners.click();
 if (!posts.at(-1)[0].endsWith('/turns/internal-result/retry-result')) throw new Error('wrong result retry endpoint');
 const card = $('goals').children[0];
 const controls = card.children.find((child) => child.className === 'goal-actions');
@@ -104,7 +106,7 @@ const setupFailures = [
 ];
 render({turns:setupFailures.map(([code]) => turn(code, code, `request-${code}`)),goals:[]});
 for (const [i, [code, expected]] of setupFailures.entries()) {
-  const message = $('messages').children.filter((item) => item.children.length)[i];
+  const message = msgs().filter((item) => item.children.length)[i];
   if (!message || message.textContent !== `${expected} Your message is saved.` || message.children.length !== 1 || message.children[0].textContent !== 'Edit') throw new Error(`${code}: missing recovery or unsafe resend`);
   await message.children[0].listeners.click();
   if ($('message').value !== `msg ${code}` || !$('message').focused) throw new Error(`${code}: saved message lost`);
@@ -112,7 +114,7 @@ for (const [i, [code, expected]] of setupFailures.entries()) {
 // Result delivery uses the same typed setup recovery, retains results and does not rerun a helper.
 for (const [code, expected] of setupFailures) {
   render({turns:[{...internal,turn_id:`setup-${code}`,blocker:code}],goals:[]});
-  const row=$('messages').children[0];
+  const row=msgs()[0];
   if (row.textContent !== `${expected} The results are saved.`) throw new Error(`${code}: generic result error hid setup`);
   if (row.children[0].textContent !== 'Open Connections' || row.children[0].href !== '/#connections') throw new Error(`${code}: missing setup link`);
   if (row.children[1].textContent !== 'Try combining again') throw new Error(`${code}: saved result recovery lost`);
@@ -142,6 +144,8 @@ class El {
 }
 const elements = {};
 const $ = (id) => (elements[id] ||= new El('div'));
+// Messages sit in rows with their writer's picture, name and time; read the messages themselves.
+const msgs = () => $('messages').children.flatMap((c) => String(c.className).startsWith('chat-row') ? [c.children[1].children[c.children[1].children.length - 1]] : [c]);
 globalThis.document = {createElement:(t)=>new El(t), cookie:'', activeElement:null,documentElement:{scrollHeight:0}};
 const base = '/v1/coordinator/conversations'; const conversationId = 'c1'; let latest = null;
 const states = {accepted:'Accepted',queued:'Waiting to start',blocked:'Waiting to start'};
@@ -229,6 +233,8 @@ class El {
 }
 const elements = {};
 const $ = (id) => (elements[id] ||= new El('div'));
+// Messages sit in rows with their writer's picture, name and time; read the messages themselves.
+const msgs = () => $('messages').children.flatMap((c) => String(c.className).startsWith('chat-row') ? [c.children[1].children[c.children[1].children.length - 1]] : [c]);
 globalThis.document = {createElement:(t)=>new El(t), cookie:'', activeElement:null,documentElement:{scrollHeight:0}};
 const base = '/v1/coordinator/conversations'; const conversationId = 'c1'; let latest = null;
 const states = {};
@@ -237,7 +243,7 @@ globalThis.fetch = async () => ({ok:true, status:200, json:async()=>({})});
 ''' + body + r'''
 const turn = (turn_id, blocker) => ({turn_id, origin:'interactive', message:`msg ${turn_id}`, blocker, request_id:'', response_json:''});
 render({turns:[turn('linux','shared_linux_runtime_required'), turn('busy','provider_account_busy')], goals:[]});
-const rows = $('messages').children.filter((c) => c.textContent.includes('Your message is saved'));
+const rows = msgs().filter((c) => c.textContent.includes('Your message is saved'));
 if (rows[0].textContent !== 'Conversations with a connected account need xPerfect on a configured Linux host, such as the packaged install. On this computer, use Run project. Your message is saved.') throw new Error(rows[0].textContent);
 if (rows[0].children.length !== 0) throw new Error('a blocker this deployment cannot clear offered Retry');
 if (rows[1].children.length !== 1 || rows[1].children[0].textContent !== 'Retry') throw new Error('a retryable blocker lost Retry');
