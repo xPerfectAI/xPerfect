@@ -313,7 +313,7 @@ export function openChannels(item, { request = libraryRequest, signal } = {}) {
 
 /** Needs you: requests from Experts, on top of Activity and in Chat, with a count and a pop-up on any page.
  *  only: which cards this place shows (Chat shows its Expert's, or one person's); notices: the Recent lines. */
-export function initNeedsYou({ request = libraryRequest, mount = null, tab = null, only = null, notices = true, inline = false } = {}) {
+export function initNeedsYou({ request = libraryRequest, mount = null, tab = null, only = null, notices = true, inline = false, onChange = null } = {}) {
   const seen = new Set(); let first = true; let items = [];
   // With a backlog, the newest three show and the rest open in place, so Activity's own lines stay in reach.
   const FIRST_CARDS = 3; let showAll = false;
@@ -395,6 +395,8 @@ export function initNeedsYou({ request = libraryRequest, mount = null, tab = nul
   }
   function render() {
     if (badge) { badge.textContent = String(items.length); badge.hidden = !items.length; }
+    // A page that shows where each request waits (Chat's list) hears of every change from this one poll.
+    if (onChange) onChange(items);
     if (!section) return;
     const here = only ? items.filter(only) : items;
     const results = done.filter(entry => !here.some(item => item.review_id === entry.id));

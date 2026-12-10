@@ -3,7 +3,8 @@ import { readAuthCookie } from './auth-cookies.js?v=20261024cookies1';
 import { renderAccountIdentity } from './account-menu.js?v=20261024polish1';
 import MarkdownIt from './vendor/markdown-it-15.0.3.mjs';
 import { attachNativeControls } from './native-controls.js?v=20261024polish1';
-import { initNeedsYou, ASK, CHANNEL_NAMES } from './experts.js?v=20261210card5';
+import { initNeedsYou, ASK, CHANNEL_NAMES, channelMark } from './experts.js?v=20261210chat1';
+import { comboSelect } from './combo-select.js?v=20261210chat1';
 
 const $ = (id) => document.getElementById(id);
 function autoResizeMessage() {
@@ -146,25 +147,34 @@ function action(label, fn) {
   button.addEventListener('click', async () => {button.disabled=true; try {await fn(); await refresh();clearError();} catch (error) {showError(error);} finally {button.disabled=false;}});
   return button;
 }
-// The owner's Chat with an Expert, in one place: whose chat this is (photo and name), its people by channel, what
-// waits for the owner's Approve, and Ask me first. Bare /conversation opens the Expert's main chat.
+// The owner's Chat with Experts, laid out like a team chat: the Experts and their chats in a list beside the open
+// chat, with a box that narrows the list as you type. Bare /conversation opens the Expert's main chat.
 const CHAT_EXPERT_KEY = 'xperfect.chat-expert';
+const SIDE_KEY = 'xperfect.chat-side';
+const YOU_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2"/></svg>';
 let expertChat = null;
 let expertSettings = null;
 let expertChats = [];
 let expertList = null;
-let channelFilter = '';
+let expertsLoaded = false;
+// What waits for the owner (the cards' own poll): each chat in the list shows how many of its cards wait.
+let waiting = [];
 const faces = new Map();
-function choice(value, text) {
-  const option=node('option',text); option.value=value; return option;
-}
-const channelName = (kind) => CHANNEL_NAMES[kind] || kind;
+const channelName = (kind) => CHANNEL_NAMES[String(kind || '').toLowerCase()] || kind;
+const initial = (name) => String(name || '').trim().charAt(0).toUpperCase() || '?';
+// This tab's last list, so moving between chats (a new page) draws it at once instead of empty.
+function recall(key) { try { return JSON.parse(sessionStorage.getItem(key) || 'null'); } catch (_) { return null; } }
+function remember(key, value) { try { sessionStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* Drawn from the server instead. */ } }
 /** An Expert's face: its own picture, or its first letter until the picture arrives (or when it has none). */
 function face(expert, mount) {
-  mount.replaceChildren(node('span',String(expert.name || 'E').trim().charAt(0).toUpperCase() || 'E','chat-expert-initial'));
-  if (!faces.has(expert.lineage_id)) faces.set(expert.lineage_id, api(`/api/experts/${encodeURIComponent(expert.lineage_id)}/picture`)
-    .then((result) => typeof result?.picture==='string' && result.picture.startsWith('data:image/png;base64,') ? result.picture : '')
-    .catch(() => ''));
+  mount.replaceChildren(node('span',initial(expert.name || 'E'),'chat-expert-initial'));
+  if (!faces.has(expert.lineage_id)) {
+    const kept=recall(`xperfect.face:${expert.lineage_id}`);
+    faces.set(expert.lineage_id, typeof kept==='string' ? Promise.resolve(kept) : api(`/api/experts/${encodeURIComponent(expert.lineage_id)}/picture`)
+      .then((result) => typeof result?.picture==='string' && result.picture.startsWith('data:image/png;base64,') ? result.picture : '')
+      .then((url) => { remember(`xperfect.face:${expert.lineage_id}`, url); return url; })
+      .catch(() => ''));
+  }
   faces.get(expert.lineage_id).then((url) => { if (!url) return; const img=node('img'); img.src=url; img.alt=''; mount.replaceChildren(img); });
 }
 async function openOwnerChat(expertId) {
@@ -182,37 +192,133 @@ function showExpert(chat) {
   if (!first) return;
   try { localStorage.setItem(CHAT_EXPERT_KEY, chat.lineage_id); } catch (_) { /* Chat still opens on an Expert. */ }
   face({lineage_id:chat.lineage_id,name:chat.expert},$('expert-face'));
-  if (chat.person) channelFilter=chat.channel;
-  renderFilters();
+  const kept=recall(SIDE_KEY);
+  if (!expertList && Array.isArray(kept?.experts)) expertList=kept.experts;
+  if (!chatsDrawn && Array.isArray(kept?.chats?.[chat.lineage_id])) expertChats=kept.chats[chat.lineage_id];
+  renderSide();
   needsYou.render();
   void loadExpertChats(); void loadExperts(); void loadAsk();
 }
-function renderFilters() {
-  const channels=[...new Set(expertChats.map((item) => item.channel))];
-  if (expertChat?.person && !channels.includes(expertChat.channel)) channels.push(expertChat.channel);
-  $('filter-channel').replaceChildren(choice('','All channels'),...channels.map((kind) => choice(kind,channelName(kind))));
-  $('filter-channel').value=channels.includes(channelFilter) ? channelFilter : '';
-  const people=expertChats.filter((item) => !channelFilter || item.channel===channelFilter);
+function saveSide() {
+  if (!expertChat) return;
+  const kept=recall(SIDE_KEY) || {};
+  remember(SIDE_KEY,{experts:(expertList || []).map(({lineage_id,name}) => ({lineage_id,name})),
+    chats:{...(kept.chats || {}),[expertChat.lineage_id]:expertChats.map(({conversation_id,person,channel,last_at}) => ({conversation_id,person,channel,last_at}))}});
+}
+const stamp=(at) => { const date=new Date(at); return Number.isNaN(date.getTime()) ? '' : date.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}); };
+const plain=(text) => String(text || '').normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase();
+const day=(at, time=false) => { const date=new Date(at); return Number.isNaN(date.getTime()) ? '' : date.toLocaleString(undefined,time ? {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'} : {month:'short',day:'numeric'}); };
+let sideRows = [];
+let sideGroups = [];
+let sideDrawn = '';
+let activeRow = '';
+/** The list: the Experts (when there is more than one), then the open Expert's chats: yours and each person's. */
+function renderSide() {
+  const side=$('chat-side');
+  const experts=expertList || [];
+  const people=[...expertChats];
   if (expertChat?.person && !people.some((item) => item.conversation_id===conversationId)) people.unshift({conversation_id:conversationId,channel:expertChat.channel,person:expertChat.person});
-  // A person with more than one chat: each says when it was last used.
+  // Nothing to move between: the one Expert's own chat is all there is.
+  side.hidden=!expertChat || (experts.length<2 && !people.length);
+  if (side.hidden) return;
+  const count=(test) => waiting.filter(test).length;
+  const lineage=expertChat.lineage_id;
+  const drawn=JSON.stringify([conversationId,lineage,experts.map((item) => [item.lineage_id,item.name,count((w) => w.lineage_id===item.lineage_id)]),
+    people.map((item) => [item.conversation_id,item.person,item.channel,item.last_at,count((w) => w.conversation_id===item.conversation_id)]),count((w) => w.lineage_id===lineage)]);
+  if (drawn===sideDrawn) return;
+  sideDrawn=drawn; sideRows=[]; sideGroups=[];
+  const option=(id, label, find, mark, waits, here, open, extra=null, when='') => {
+    const row=node('div',undefined,'chat-side-row'); row.id=`side-${id}`; row.setAttribute('role','option'); row.setAttribute('aria-selected','false');
+    if (here) row.setAttribute('aria-current','page');
+    row.dataset.find=plain(`${label} ${find} ${when}`);
+    const name=node('span',label,'chat-side-name');
+    row.append(mark,name);
+    if (when) row.append(node('span',when,'chat-side-when'));
+    if (extra) row.append(extra);
+    if (waits) { const badge=node('span',String(waits),'chat-side-count'); badge.setAttribute('aria-label',`${waits} waiting for you`); row.append(badge); }
+    row.open=open; row.here=here; row.waits=waits; row.addEventListener('click',() => openRow(row));
+    sideRows.push(row);
+    return row;
+  };
+  const group=(label, rows) => {
+    const box=node('div',undefined,'chat-side-group'); box.setAttribute('role','group'); box.setAttribute('aria-label',label);
+    box.append(node('p',label,'chat-side-label'),...rows); box.rows=rows; sideGroups.push(box);
+    return box;
+  };
+  const groups=[];
+  if (experts.length>1) groups.push(group('Experts',experts.map((item) => {
+    const mark=node('span',undefined,'chat-side-face'); face(item,mark);
+    const now=item.lineage_id===lineage;
+    const row=option(`e-${item.lineage_id}`,item.name || 'Expert','',mark,now ? 0 : count((w) => w.lineage_id===item.lineage_id),false,() => openOwnerChat(item.lineage_id));
+    if (now) { row.classList.add('chat-side-open'); row.now=true; }
+    return row;
+  })));
+  const mine=node('span',undefined,'chat-side-face chat-side-you'); mine.innerHTML=YOU_ICON;
   const named={}; for (const item of people) named[item.person]=(named[item.person] || 0)+1;
-  const when=(at) => { const date=new Date(at); return Number.isNaN(date.getTime()) ? '' : date.toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}); };
-  $('filter-person').replaceChildren(choice('','Your chat'),...people.map((item) => choice(item.conversation_id,
-    [item.person, channels.length>1 && !channelFilter ? channelName(item.channel) : '', named[item.person]>1 && item.last_at ? when(item.last_at) : '']
-      .filter(Boolean).join(' · '))));
-  $('filter-person').value=expertChat?.person ? conversationId : '';
-  // Nobody to filter by yet: the Expert's own chat is all there is.
-  $('chat-filters').hidden=!expertChats.length && !expertChat?.person;
+  groups.push(group(expertChat.expert,[
+    // Each request is counted once, on the chat it waits in (your own chat lists them all as well).
+    option('own','Your chat',expertChat.expert,mine,count((w) => w.lineage_id===lineage && !people.some((item) => item.conversation_id===w.conversation_id)),!expertChat.person,() => openOwnerChat(lineage)),
+    ...people.map((item) => {
+      // A person with more than one chat: each says the day it was last used, and the time when the day is shared.
+      const when=named[item.person]>1 && item.last_at ? day(item.last_at,people.some((other) => other!==item && other.person===item.person
+        && other.last_at && day(other.last_at)===day(item.last_at))) : '';
+      const mark=channelMark(String(item.channel || '').toLowerCase()); mark.title=channelName(item.channel);
+      return option(`c-${item.conversation_id}`,item.person,channelName(item.channel),node('span',initial(item.person),'chat-side-face chat-side-person'),
+        count((w) => w.conversation_id===item.conversation_id),Boolean(expertChat.person) && item.conversation_id===conversationId,
+        () => location.assign(`/conversation?id=${encodeURIComponent(item.conversation_id)}`),mark,when);
+    }),
+  ]));
+  $('chat-side-list').replaceChildren(...groups);
+  $('chat-side-now').textContent=expertChat.person ? `${expertChat.expert} · ${expertChat.person}` : `${expertChat.expert} · Your chat`;
+  $('chat-side-total').textContent=String(waiting.length); $('chat-side-total').hidden=!waiting.length;
+  filterSide();
+}
+/** Typing narrows the list to the Experts and people it names (each word, in any order, accents ignored).
+ *  The list fits the window, so it never needs a scroll of its own: the open chat and every chat with a request
+ *  always show, the others in order while there is room, and the find box reaches the rest. */
+function filterSide() {
+  const typed=$('chat-find').value.trim();
+  const words=plain(typed).split(' ').filter(Boolean);
+  const matches=(row) => words.every((word) => row.dataset.find.includes(word));
+  const must=(row) => Boolean(row.here || row.now || row.waits);
+  const tall=globalThis.innerHeight || 0;
+  let free=(tall ? Math.max(4,Math.floor((tall-150-sideGroups.length*45)/39)) : Infinity)-sideRows.filter((row) => matches(row) && must(row)).length;
+  let more=0;
+  sideGroups.forEach((box, index) => {
+    // The Experts take at most a third of the room, so the open Expert's people always have most of it.
+    let quota=index===sideGroups.length-1 ? free : Math.max(2,Math.floor(free/3));
+    for (const row of box.rows) {
+      if (!matches(row)) row.hidden=true;
+      else if (must(row)) row.hidden=false;
+      else if (quota>0 && free>0) { row.hidden=false; quota-=1; free-=1; }
+      else { row.hidden=true; more+=1; }
+    }
+    box.hidden=box.rows.every((row) => row.hidden);
+  });
+  const shown=sideRows.filter((row) => !row.hidden);
+  const note=!shown.length && typed ? 'No Expert or person by that name'
+    : more ? `${more} more. ${typed ? 'Keep typing to narrow the list.' : 'Type a name to find them.'}` : '';
+  $('chat-find-none').hidden=!note; $('chat-find-none').textContent=note;
+  if (!shown.some((row) => row.id===activeRow)) activeRow=typed && shown[0] ? shown[0].id : '';
+  markActive();
+}
+function markActive() {
+  for (const row of sideRows) row.setAttribute('aria-selected',String(row.id===activeRow));
+  if (activeRow) $('chat-find').setAttribute('aria-activedescendant',activeRow); else $('chat-find').removeAttribute?.('aria-activedescendant');
+}
+async function openRow(row) {
+  if (row.here || row.busy) return;
+  row.busy=true; row.classList.add('chat-side-busy');
+  try { await row.open(); } catch (error) { row.busy=false; row.classList.remove('chat-side-busy'); showError(error); }
 }
 let chatsDrawn = false;
 async function loadExpertChats() {
   let next=expertChats;
   try { next=(await api(`/api/experts/${encodeURIComponent(expertChat.lineage_id)}/chats`)).items || []; } catch (_) { next=expertChats; }
-  const names=(list) => JSON.stringify(list.map((item) => [item.conversation_id,item.person,item.channel]));
+  const names=(list) => JSON.stringify(list.map((item) => [item.conversation_id,item.person,item.channel,item.last_at]));
   const changed=!chatsDrawn || names(next)!==names(expertChats);
   expertChats=next;
-  // The pickers are redrawn only when the people change, so an open picker is not closed under the owner.
-  if (changed) { chatsDrawn=true; renderFilters(); }
+  if (changed) { chatsDrawn=true; saveSide(); renderSide(); }
   renderDrafting();
 }
 /** In the owner's own Chat: the Expert drafting in a person's chat now, from your note, before its card arrives. */
@@ -224,13 +330,10 @@ function renderDrafting() {
 }
 
 async function loadExperts() {
-  if (!expertList) { try { expertList=(await api('/api/workspace-templates?state=active')).items || []; } catch (_) { expertList=[]; } }
-  const others=expertList.length>1;
-  $('expert-caret').hidden=!others;
-  $('expert-switch').setAttribute('aria-disabled',String(!others));
-}
-function closeExperts() {
-  $('expert-list').hidden=true; $('expert-switch').setAttribute('aria-expanded','false');
+  if (expertsLoaded) return;
+  expertsLoaded=true;
+  try { expertList=(await api('/api/workspace-templates?state=active')).items || []; } catch (_) { expertList=expertList || []; }
+  saveSide(); renderSide();
 }
 // Ask me first, as a little toggle beside Send: the Expert's own setting, saved as a new version like on its page.
 async function loadAsk() {
@@ -275,7 +378,39 @@ async function startExpertChat() {
   conversationId=chat.conversation_id;
   chatLibrary.setScope(`chat.${conversationId}`);
   history.replaceState(null,'',`?id=${encodeURIComponent(conversationId)}`);
-  expertList=experts;
+  expertList=experts; expertsLoaded=true;
+}
+/** Who wrote a message, for its row. */
+function said(message, who) { message.who=who; return message; }
+const clock=(at) => {
+  const date=new Date(at); if (Number.isNaN(date.getTime())) return '';
+  return date.toDateString()===new Date().toDateString() ? date.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}) : stamp(at);
+};
+/** Each message in a row with its writer's picture, name and time, as a team chat shows it; the same writer's next
+ *  messages within a few minutes join the row above. A line from xPerfect itself (an error, Retry) has no writer. */
+function messageRows(messages) {
+  let last=null;
+  return messages.map((message) => {
+    const who=message.who;
+    if (!who) { last=null; message.classList.add?.('chat-notice'); return message; }
+    const joined=last && last.key===who.key && last.tag===who.tag && Math.abs(Date.parse(who.at)-Date.parse(last.at))<300000;
+    last=who;
+    const row=node('div',undefined,joined ? 'chat-row chat-row-more' : 'chat-row');
+    const picture=node('span',undefined,'chat-row-face');
+    const main=node('div',undefined,'chat-row-main');
+    if (!joined) {
+      if (who.expert) face({lineage_id:who.expert.lineage_id,name:who.name},picture);
+      else if (who.name) picture.append(node('span',initial(who.name),'chat-expert-initial'));
+      else picture.innerHTML=YOU_ICON;
+      const head=node('div',undefined,'chat-row-head');
+      head.append(node('strong',who.name || 'You'));
+      if (who.tag) head.append(node('span',who.tag,'chat-row-tag'));
+      const time=node('time',clock(who.at)); time.dateTime=String(who.at || ''); head.append(time);
+      main.append(head);
+    }
+    main.append(message); row.append(picture,main);
+    return row;
+  });
 }
 function render(snapshot) {
   latest=snapshot;
@@ -297,14 +432,16 @@ function render(snapshot) {
   $('empty').hidden=snapshot.turns.length>0 || Boolean(expertChat);
   const messages=[];
   for (const turn of snapshot.turns) {
-    if (turn.origin === 'interactive') messages.push(!personChat ? node('div',turn.message,'message user')
-      : turn.from_owner ? node('div',noteWords(turn.message),'message user') : node('div',personWords(turn.message),'message person'));
+    const ai={key:'ai',name:expertChat?.expert || 'xPerfect',expert:expertChat,tag:personChat && turn.from_owner ? 'To you' : '',at:turn.created_at};
+    if (turn.origin === 'interactive') messages.push(!personChat ? said(node('div',turn.message,'message user'),{key:'you',at:turn.created_at})
+      : turn.from_owner ? said(node('div',noteWords(turn.message),'message user'),{key:'note',tag:`Note to ${personChat.expert}`,at:turn.created_at})
+      : said(node('div',personWords(turn.message),'message person'),{key:'person',name:personChat.person,at:turn.created_at}));
     if (turn.response_json) {
       const response=JSON.parse(turn.response_json);
-      for (const choice of response.choices || []) if (choice.message?.content) messages.push(assistantMessage(choice.message.content));
+      for (const choice of response.choices || []) if (choice.message?.content) messages.push(said(assistantMessage(choice.message.content),ai));
     } else if (turn.partial_reply && !turn.blocker) {
       // The reply as far as it is written; the finished reply replaces it.
-      messages.push(assistantMessage(turn.partial_reply, true));
+      messages.push(said(assistantMessage(turn.partial_reply, true),ai));
     }
     if (turn.origin === 'interactive' && turn.blocker && !turn.response_json && turn.request_id) {
       const ended=node('div',`${endedMessage(turn.blocker)} Your message is saved.`,'message');
@@ -353,7 +490,7 @@ function render(snapshot) {
   // Preserve active forms and text selection while status is unchanged.
   const digest=JSON.stringify(snapshot.turns);
   if ($('messages').dataset.version !== digest) {
-    $('messages').replaceChildren(...messages);
+    $('messages').replaceChildren(...messageRows(messages));
     $('messages').dataset.version=digest;
     if (messages.length && nearLatest && typeof window!=='undefined') window.requestAnimationFrame?.(() => window.scrollTo(0,document.documentElement.scrollHeight));
   }
@@ -447,10 +584,12 @@ async function refreshNativeControls(snapshot) {
     } catch (_) { /* A workspace without native controls still has its Watch link. */ }
   }
 }
+let chatTick = 1;
 async function poll() {
   try {await refresh();clearError('poll');} catch (error) {showError(error,'poll');}
-  // In the owner's own Chat, who the Expert is drafting for is read with each refresh.
-  if (expertChat && !expertChat.person && document.visibilityState==='visible') void loadExpertChats();
+  // The Expert's chats: with each refresh in the owner's own Chat, where who it is drafting for shows; every
+  // fifteen seconds in a person's chat, for the list.
+  if (expertChat && document.visibilityState==='visible' && (!expertChat.person || chatTick++ % 10 === 0)) void loadExpertChats();
   if (!closed) timer=setTimeout(poll,1500);
 }
 async function loadProjects() {
@@ -587,36 +726,39 @@ window.addEventListener('resize', autoResizeMessage);
 window.visualViewport?.addEventListener('resize', autoResizeMessage);
 autoResizeMessage();
 window.addEventListener('pagehide',()=>{closed=true;clearTimeout(timer);});
-// What waits for the owner shows here too: the Expert's cards in its main chat, one person's in theirs.
-const needsYou = initNeedsYou({ mount: $('composer'), notices: false, inline: true, only: (item) => Boolean(expertChat)
-  && item.lineage_id === expertChat.lineage_id
-  && (expertChat.person ? item.conversation_id === conversationId : !channelFilter || item.channel === channelFilter) });
-$('expert-switch').addEventListener('click',() => {
-  if (!expertChat || !expertList || expertList.length<2) return;
-  if (!$('expert-list').hidden) { closeExperts(); return; }
-  $('expert-list').replaceChildren(...expertList.map((item) => {
-    const option=node('button',undefined,'chat-expert-option'); option.type='button';
-    if (item.lineage_id===expertChat.lineage_id) option.setAttribute('aria-current','true');
-    const itemFace=node('span',undefined,'chat-expert-face'); face(item,itemFace);
-    option.append(itemFace,node('span',item.name || 'Expert'));
-    option.addEventListener('click',async () => {
-      if (item.lineage_id===expertChat.lineage_id && !expertChat.person) { closeExperts(); return; }
-      option.disabled=true;
-      try { await openOwnerChat(item.lineage_id); } catch (error) { option.disabled=false; showError(error); }
-    });
-    return option;
-  }));
-  $('expert-list').hidden=false; $('expert-switch').setAttribute('aria-expanded','true');
+// What waits for the owner shows here too: all the Expert's cards in its main chat, one person's in theirs.
+const needsYou = initNeedsYou({ mount: $('composer'), notices: false, inline: true, onChange: (items) => { waiting=items; renderSide(); },
+  only: (item) => Boolean(expertChat) && item.lineage_id === expertChat.lineage_id
+  && (!expertChat.person || item.conversation_id === conversationId) });
+// A new chat's project and AI can be typed into, like the list.
+comboSelect($('conversation-project')); comboSelect($('conversation-assistant'));
+// The find box keeps focus while the arrows move through the list; Enter opens, Escape clears.
+$('chat-find').addEventListener('input',() => { activeRow=''; filterSide(); });
+$('chat-find').addEventListener('keydown',(event) => {
+  const shown=sideRows.filter((row) => !row.hidden);
+  if (event.key==='ArrowDown' || event.key==='ArrowUp') {
+    event.preventDefault(); if (!shown.length) return;
+    const at=shown.findIndex((row) => row.id===activeRow);
+    const next=event.key==='ArrowDown' ? (at+1)%shown.length : (at<=0 ? shown.length-1 : at-1);
+    activeRow=shown[next].id; markActive(); shown[next].scrollIntoView?.({block:'nearest'});
+  } else if (event.key==='Enter') {
+    const row=shown.find((item) => item.id===activeRow);
+    if (row) { event.preventDefault(); void openRow(row); }
+  } else if (event.key==='Escape') {
+    if ($('chat-find').value) { event.preventDefault(); $('chat-find').value=''; activeRow=''; filterSide(); } else $('chat-find').blur();
+  }
 });
-document.addEventListener('click',(event) => { if (!$('expert-list').hidden && !event.target.closest?.('.chat-expert')) closeExperts(); });
-document.addEventListener('keydown',(event) => { if (event.key==='Escape' && !$('expert-list').hidden) { closeExperts(); $('expert-switch').focus(); } });
-$('filter-channel').addEventListener('change',() => { channelFilter=$('filter-channel').value; renderFilters(); needsYou.render(); });
-$('filter-person').addEventListener('change',async () => {
-  const chosen=$('filter-person').value;
-  if (chosen) { location.assign(`/conversation?id=${encodeURIComponent(chosen)}`); return; }
-  try { await openOwnerChat(expertChat.lineage_id); } catch (error) { showError(error); }
+globalThis.addEventListener?.('resize',() => { if (sideRows.length) filterSide(); });
+// On a phone the list folds into one line above the chat and opens in place.
+$('chat-side-toggle').addEventListener('click',() => {
+  const open=$('chat-side-toggle').getAttribute('aria-expanded')!=='true';
+  $('chat-side-toggle').setAttribute('aria-expanded',String(open)); $('chat-side').classList[open ? 'add' : 'remove']('chat-side-unfolded');
 });
-startExpertChat().catch(() => { /* The start form stays, as without Experts. */ }).finally(() => { loadProjects(); loadAssistants(); poll(); });
+// The start heading is hidden until the page knows no chat opens, so an open chat never flashes it.
+startExpertChat().catch(() => { /* The start form stays, as without Experts. */ }).finally(() => {
+  if (!conversationId) $('empty').hidden=false;
+  loadProjects(); loadAssistants(); poll();
+});
 
 async function leaveAccount(scope, button) {
   button.disabled = true; chatLibrary.setOwnerScope(null); libraryOwnerReady = false;

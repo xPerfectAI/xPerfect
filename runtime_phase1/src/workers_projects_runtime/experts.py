@@ -1495,12 +1495,25 @@ class ExpertService:
                 "conversation_id": review["speaker_conversation_id"],
                 "from": {"name": sender.get("name", ""), "id": sender.get("id", "")},
                 # What the owner's own note led to shows that note, also when a job's results drafted it.
-                "asked": self._person_words(self._original_message(
-                    review["speaker_conversation_id"],
-                    self.owner_root(review["speaker_conversation_id"], review["source_turn_id"]) or review["source_turn_id"])),
+                "asked": self._asked(review["speaker_conversation_id"], review["source_turn_id"]),
                 "asked_by_owner": self.owner_turn(review["speaker_conversation_id"], review["source_turn_id"]),
                 "created_at": review["created_at"], "decided_at": review["decided_at"],
                 "decision_note": review["decision_note"]}
+
+    def _asked(self, conversation_id: str, turn_id: str, _depth: int = 0) -> str:
+        """The words a request carries on from: the person's message, or the owner's note as the owner typed it.
+        A redo carries on from the owner's No on an earlier draft: the note given with that No, else what that
+        earlier request carried on from, found through the rejected request's own record."""
+        root = self.owner_root(conversation_id, turn_id) or turn_id
+        redo = OWNER_TURN_PREFIX + "redo-"
+        if root.startswith(redo) and _depth < 8:
+            with self.store._connect() as conn:
+                rejected = conn.execute("SELECT speaker_conversation_id,source_turn_id,decision_note FROM expert_reviews "
+                                        "WHERE review_id=?", (root[len(redo):],)).fetchone()
+            if rejected is not None:
+                return (str(rejected["decision_note"] or "").strip()
+                        or self._asked(rejected["speaker_conversation_id"], rejected["source_turn_id"], _depth + 1))
+        return self._person_words(self._original_message(conversation_id, root))
 
     @staticmethod
     def _person_words(message: str) -> str:

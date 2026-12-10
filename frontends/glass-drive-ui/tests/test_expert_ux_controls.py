@@ -69,8 +69,8 @@ def test_needs_you_reaches_the_owner_on_every_page_without_a_pop_up():
     chat = (STATIC / 'conversation.html').read_text()
     assert 'needs-you.js' not in chat and f'href="/static/needs-you.css?v={stamp}"' in chat
     script = (STATIC / 'conversation.js').read_text()
-    assert f"import {{ initNeedsYou, ASK, CHANNEL_NAMES }} from './experts.js?v={stamp}';" in script
-    assert "const needsYou = initNeedsYou({ mount: $('composer'), notices: false, inline: true, only: (item) =>" in script
+    assert f"import {{ initNeedsYou, ASK, CHANNEL_NAMES, channelMark }} from './experts.js?v={stamp}';" in script
+    assert "const needsYou = initNeedsYou({ mount: $('composer'), notices: false, inline: true, onChange: (items) => { waiting=items; renderSide(); }," in script
     assert f'href="/static/needs-you.css?v={stamp}"' in (STATIC / 'index.html').read_text()
     # One stamp for every import of the Experts files: a page that still names an older one would keep the old code.
     for path in sorted(STATIC.glob('*')):
@@ -131,7 +131,7 @@ assert.equal(sharedFolderNote('sandboxed', 3, 2), '');
 def test_the_chat_page_shows_the_reply_while_it_is_written():
     source = (STATIC / 'conversation.js').read_text()
     assert "} else if (turn.partial_reply && !turn.blocker) {" in source
-    assert "messages.push(assistantMessage(turn.partial_reply, true));" in source
+    assert "messages.push(said(assistantMessage(turn.partial_reply, true),ai));" in source
     run_node("import assert from 'node:assert/strict';\n"
              "const markdown={render:t=>t};\nfunction node(tag,text,cls){return {tag,cls,innerHTML:''};}\n"
              + function('assistantMessage', source) + """
@@ -139,7 +139,7 @@ assert.equal(assistantMessage('Hello', true).cls, 'message assistant writing');
 assert.equal(assistantMessage('Hello').cls, 'message assistant');
 """)
     page = (STATIC / 'conversation.html').read_text()
-    assert 'conversation.js?v=20261210card5' in page and 'conversation.css?v=20261210card5' in page
+    assert 'conversation.js?v=20261210chat1' in page and 'conversation.css?v=20261210chat1' in page
 
 
 def test_connection_details_explain_the_account_without_exposing_protocol_ids():

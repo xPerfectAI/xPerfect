@@ -118,21 +118,31 @@ measured on that install.*
 
 **Chat** in the tabs and an Expert's **Chat** open the same page: the owner's own chat with an Expert.
 
-- At the top, the Expert's picture and name, as in a messaging app, with **Your chat** under it. With
-  more than one Expert, the name opens the list of them (picture and name), and choosing one opens its
-  chat. Chat opens the Expert used last in this browser, or the first one.
-- **Channel** and **Person** narrow the page to one person's chat (see the owner's note below). Their
-  list holds names and channels only (`GET /v1/experts/{id}/chats`), never anyone's words. With no
-  person chosen, it is the Expert's main chat with its owner.
+- The page is laid out like a team chat. Beside the conversation, a list holds the Experts and, under
+  the open Expert's name, **Your chat** and each person it chats with (initial, name and channel mark).
+  The list holds names and channels only (`GET /v1/experts/{id}/chats`), never anyone's words. It shows
+  once there is something to move between: more than one Expert, or a person. Chat opens the Expert
+  used last in this browser, or the first one.
+- **Find an Expert or person** narrows the list as you type (each word, in any order; case and accents
+  are ignored). The arrows move, Enter opens and Escape clears. On a phone the list folds into one line
+  above the chat that names the open chat; tapping it opens the list in the page, not over it.
+- A red count on a row shows how many requests wait in that chat, each counted once; the folded line
+  shows the total.
+- At the top of the conversation, the open chat's picture and name, with **Your chat** or "With (person)
+  · (channel)" under it. Each message sits in a row with its writer's picture, name and time; messages
+  from the same writer within five minutes share one heading. Notes to a person are marked
+  "Note to (Expert)", and in a person's chat the Expert's reply to your note is marked "To you".
 - What waits for the owner shows in the conversation itself, at its end, as a card: every card of this
-  Expert in its main chat (narrowed by **Channel**), and one person's cards in their chat. The card works
-  as on Activity. After a decision it becomes one line ("Sent to …", "Skipped. Nothing was sent.").
+  Expert in its main chat, and one person's cards in their chat. The card works as on Activity. After a
+  decision it becomes one line ("Sent to …", "Skipped. Nothing was sent."). After a **Reject**, the
+  card for the next draft shows your note only, as **Your note**.
 - While the Expert drafts in a person's chat from your note, your own Chat shows "(Expert) is drafting
   for … on …" until the card arrives (read from the unfinished note's id, `drafting` in the chats list).
 - **Ask me first** sits beside Send as three choices: **Always ask**, **Auto** and **Allow all**. A
   change saves the Expert as a new version, as on its page.
 - With no Expert, from a project's Chat link, or after **New chat** in a chat without an Expert, the page
-  keeps its start form, where the owner chooses a project and an AI.
+  keeps its start form, where the owner chooses a project and an AI. Both can be typed into: typing narrows the choices, the
+  arrows move, Enter chooses and Escape puts back what was chosen.
 
 ## Ask me first
 
@@ -187,7 +197,7 @@ now (the request is withdrawn).
 ### The owner's note in a person's chat
 
 The owner can tell the Expert something about one person, in that person's chat: open it from
-Activity (**Open chat**), or choose them under **Person** in Chat, and write. Example: "Apologise to them for the earlier answer, check it
+Activity (**Open chat**), or choose them in Chat's list, and write. Example: "Apologise to them for the earlier answer, check it
 first, and let me see your message before it goes." The person never sees the note or the Expert's
 reply to it; the reply is shown on the page.
 

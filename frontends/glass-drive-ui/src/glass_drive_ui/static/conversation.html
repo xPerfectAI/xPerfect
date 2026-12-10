@@ -6,10 +6,10 @@
 <script src="/static/theme.js?v=20261024polish1"></script>
 <link rel="icon" href="/static/favicon.svg?v=20261024polish1">
 <link rel="stylesheet" href="/static/theme.css?v=20261210look1">
-<link rel="stylesheet" href="/static/conversation.css?v=20261210card5">
+<link rel="stylesheet" href="/static/conversation.css?v=20261210chat1">
 <link rel="stylesheet" href="/static/personal-library.css?v=20261024polish1">
-<link rel="stylesheet" href="/static/experts.css?v=20261210card5">
-<link rel="stylesheet" href="/static/needs-you.css?v=20261210card5">
+<link rel="stylesheet" href="/static/experts.css?v=20261210chat1">
+<link rel="stylesheet" href="/static/needs-you.css?v=20261210chat1">
 </head>
 <body class="conversation-body">
 <div class="app-shell">
@@ -47,18 +47,21 @@
           </details>
 </header>
 <main class="conversation-layout">
+<aside id="chat-side" class="chat-side" aria-label="Experts and chats" hidden>
+<button id="chat-side-toggle" class="chat-side-toggle" type="button" aria-expanded="false" aria-controls="chat-side-body"><span id="chat-side-now" class="chat-side-now"></span><span id="chat-side-total" class="chat-side-count" hidden></span><svg class="chat-side-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+<div id="chat-side-body" class="chat-side-body">
+<label class="sr-only" for="chat-find">Find an Expert or person</label>
+<div class="chat-find-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input id="chat-find" class="chat-find" type="text" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="chat-side-list" autocomplete="off" spellcheck="false" placeholder="Find an Expert or person"></div>
+<div id="chat-side-list" class="chat-side-list" role="listbox" aria-label="Experts and chats"></div>
+<p id="chat-find-none" class="chat-find-none" role="status" hidden></p>
+</div>
+</aside>
 <section class="conversation" aria-label="Chat">
 <div id="expert-bar" class="chat-expert-bar" hidden>
-<div class="chat-expert">
-<button id="expert-switch" class="chat-expert-switch" type="button" aria-haspopup="true" aria-expanded="false"><span id="expert-face" class="chat-expert-face" aria-hidden="true"></span><span class="chat-expert-text"><strong id="expert-name"></strong><small id="expert-with"></small></span><svg id="expert-caret" class="chat-expert-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="m6 9 6 6 6-6"/></svg></button>
-<div id="expert-list" class="chat-expert-list" aria-label="Your Experts" hidden></div>
+<span id="expert-face" class="chat-expert-face" aria-hidden="true"></span>
+<span class="chat-expert-text"><strong id="expert-name"></strong><small id="expert-with"></small></span>
 </div>
-<div class="chat-filters" id="chat-filters" hidden>
-<label class="chat-filter" for="filter-channel"><span>Channel</span><select id="filter-channel"><option value="">All channels</option></select></label>
-<label class="chat-filter" for="filter-person"><span>Person</span><select id="filter-person"><option value="">Your chat</option></select></label>
-</div>
-</div>
-<div class="chat-heading"><div id="empty"><h1>What would you like to do?</h1></div><button id="new-conversation" type="button" hidden>New chat</button></div>
+<div class="chat-heading"><div id="empty" hidden><h1>What would you like to do?</h1></div><button id="new-conversation" type="button" hidden>New chat</button></div>
 <div class="chat-options">
 <label id="conversation-project-field" class="project-choice" for="conversation-project" hidden><span>Use a project <small>(optional)</small></span><select id="conversation-project"><option value="">New project</option></select></label>
 <label id="conversation-assistant-field" class="project-choice" for="conversation-assistant" hidden><span>AI</span><select id="conversation-assistant"><option value="">Loading your connections…</option></select></label>
@@ -75,6 +78,6 @@
 </main>
 </div>
 </div>
-<script type="module" src="/static/conversation.js?v=20261210card5"></script>
+<script type="module" src="/static/conversation.js?v=20261210chat1"></script>
 </body>
 </html>
