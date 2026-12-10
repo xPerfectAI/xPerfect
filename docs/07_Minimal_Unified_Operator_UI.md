@@ -100,9 +100,9 @@ these tokens; they must not introduce another page-specific palette. Keep error,
 unknown and success states readable in both themes, including text on translucent surfaces.
 
 Keep the brand atmosphere around the work, while the reading and working planes stay neutral
-and opaque. Light mode uses a white work plane with pale neutral grouped forms. Dark mode uses
-separate graphite tones for the canvas, work plane, grouped forms and raised overlays; body text
-is neutral rather than cream. Menus, dialogs and drawers consume `--overlay-surface`; an in-flow
+and opaque. The app follows the xperfect.ai look: its Inter Tight type and its neutrals. Light mode
+uses a white work plane with pale neutral grouped forms. Dark mode uses separate graphite tones for
+the canvas, work plane, grouped forms and raised overlays, with the site's warm white for text. Menus, dialogs and drawers consume `--overlay-surface`; an in-flow
 result remains a reading plane. Use the same roles across pages instead of copying a marketing
 page's tinted background into every work surface. The taupe accent and subtle warm/cool perimeter
 glows remain part of the brand. These hue choices serve the product design, not a universal
@@ -110,13 +110,13 @@ claim about eye comfort or a rule that every background must be pure white or bl
 
 | Surface role | Shared token | Light | Dark |
 |---|---|---|---|
-| Surrounding canvas | `--bg` | `#f4f5f7` | `#151618` |
-| Work and reading plane | `--panel` | `#ffffff` | `#1c1e21` |
-| Grouped forms and cards | `--panel-strong` | `#f7f8fa` | `#25282c` |
-| Fields | `--control-bg` | `#ffffff` | `#202327` |
-| Menus, dialogs and drawers | `--overlay-surface` | `#ffffff` | `#2d3137` |
-| Main text | `--text` | `#17191e` | `#e8eaed` |
-| Warm gold/taupe accent | `--accent` | `#786248` | `#d8c3a5` |
+| Surrounding canvas | `--bg` | `#f5f5f7` | `#111214` |
+| Work and reading plane | `--panel` | `#ffffff` | `#1a1b1e` |
+| Grouped forms and cards | `--panel-strong` | `#f7f7f9` | `#222326` |
+| Fields | `--control-bg` | `#ffffff` | `#1f2023` |
+| Menus, dialogs and drawers | `--overlay-surface` | `#ffffff` | `#26272b` |
+| Main text | `--text` | `#1d1d1f` | `#fdf6ec` |
+| Warm gold/taupe accent | `--accent` | `#786248` | `#e2c69c` |
 
 Selected segments keep their fill and raised treatment, with an inset accent keyline where a
 subtle fill alone would be unclear. Keyboard focus has its own outer ring. Keep normal text,
@@ -129,8 +129,10 @@ and [token pairs](https://ui.shadcn.com/docs/theming). Apply these principles to
 native frontend; they do not require installing another component framework.
 
 
-The same owner defines page-title, section, label, helper, control-height, radius and content-width
-roles. Main page titles use 32px, reducing to 28px on narrow screens; helpers use regular, readable
+The same owner defines the type and the page-title, section, label, helper, control-height, radius
+and content-width roles. Every page uses Inter Tight (`--font-sans`), served from the app itself under
+the SIL Open Font License with its licence beside the files, never from a font host. Fields keep a
+1.125 line height so a field is the same size as with the system font. Main page titles use 32px, reducing to 28px on narrow screens; helpers use regular, readable
 13px text. Standard controls use a 42px minimum height. Ordinary cards are flat, with restrained
 frame depth and distinct overlay elevation. Control boundaries are stronger than decorative
 dividers. Remove conflicting declarations in the page owner instead of appending another override
