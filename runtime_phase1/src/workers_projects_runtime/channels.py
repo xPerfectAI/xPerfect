@@ -18,7 +18,7 @@ from pydantic import Field
 
 from . import teams_admin
 from .coordinator import CoordinatorScopeError, StrictModel, canonical, digest
-from .experts import ExpertError, ExpertService, reply_text
+from .experts import OWNER_TURN_PREFIX, ExpertError, ExpertService, reply_text
 
 CHANNELS_SCHEMA_VERSION = 1
 CHANNEL_KINDS = ("teams", "slack")
@@ -531,6 +531,8 @@ class ChannelService:
                 "JOIN coordinator_conversations c ON c.conversation_id=t.conversation_id "
                 # A restored turn waits for the owner's resume; it never becomes a message by itself.
                 "WHERE e.role='speaker' AND e.binding_id<>'' AND t.response_json<>'' AND t.restore_hold=0 "
+                # A turn the owner wrote talks to the owner, on the page: nothing of it is for the person.
+                f"AND substr(t.turn_id,1,{len(OWNER_TURN_PREFIX)})<>'{OWNER_TURN_PREFIX}' "
                 # A stopped conversation creates nothing new to send.
                 "AND c.restore_hold=0 AND c.stop_scope='' AND NOT EXISTS ("
                 "SELECT 1 FROM channel_deliveries d WHERE d.conversation_id=t.conversation_id AND d.turn_id=t.turn_id) "
@@ -543,6 +545,12 @@ class ChannelService:
             origin = row["origin"]
             kind = {"owner_decision": "decision", "owner_checking": "checking"}.get(origin, "reply")
             with self.store._connect() as conn:
+                if origin in {"interactive", "worker_results"} and self.experts.owner_turn(row["conversation_id"],
+                                                                                         row["turn_id"], conn):
+                    # A retry of the owner's note, or the results of a job it started: for the owner, never sent.
+                    self._insert_delivery(conn, speaker, row["turn_id"], kind, text, "dropped",
+                                          error="Written to you, the owner: not sent to the person")
+                    continue
                 closed = self._closed_note(conn, speaker)
                 if closed or not text:
                     # Closed for good since its turn began (the channel off, the person removed): nothing of the

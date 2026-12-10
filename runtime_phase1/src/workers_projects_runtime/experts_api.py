@@ -34,6 +34,11 @@ class ReviewDecisionInput(StrictModel):
     note: str = Field(default="", max_length=2000)
 
 
+class OwnerNoteInput(StrictModel):
+    idempotency_key: str = Field(pattern=r"^[A-Za-z0-9._:-]{1,150}$")
+    message: str = Field(min_length=1, max_length=8000)
+
+
 def install_expert_routes(app, experts, principal: Callable[[Request], tuple[Any, str, str]],
                           auth_context: Callable[[Request], Any]) -> None:
     def invoke(fn, *args, **kwargs):
@@ -120,6 +125,16 @@ def install_expert_routes(app, experts, principal: Callable[[Request], tuple[Any
         tenant, user = owner(request)
         return invoke(experts.decide, tenant, user, review_id, decision=payload.decision,
                       expected_digest=payload.expected_digest, note=payload.note)
+
+    @app.post("/v1/expert-conversations/{conversation_id}/notes")
+    def owner_note(conversation_id: str, payload: OwnerNoteInput, request: Request):
+        ctx = auth_context(request)
+        # Only the signed-in owner writes in a person's chat: a runtime token, a Worker or the Expert cannot.
+        if ctx.auth_mode != "signed_internal_assertion" or "human:confirm" not in ctx.scopes:
+            raise HTTPException(403, "Write to the Expert from your signed-in xPerfect page")
+        tenant, user = owner(request)
+        return invoke(experts.owner_note, tenant, user, conversation_id, key=payload.idempotency_key,
+                      note=payload.message)
 
 
 class ChannelAddInput(StrictModel):

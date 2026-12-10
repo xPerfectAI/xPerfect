@@ -1,7 +1,7 @@
 /* Activity: one line per message or run — which Expert or Worker, when, where, by whom, what they asked — with
    big filter buttons, a time range, status and a search, all applied by xPerfect. A line opens in place to its trail. */
 import { libraryRequest } from './personal-library.js?v=20261024polish1';
-import { aiMark, channelMark, loadBrandAssets } from './experts.js?v=20261125review1';
+import { aiMark, channelMark, loadBrandAssets } from './experts.js?v=20261210note1';
 
 const node = (tag, cls = '', text = '') => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 const STATUS = { waiting_for_you: 'Waiting for you', working: 'Working', answered: 'Answered', done: 'Done', stopped: 'Stopped', failed: 'Failed' };
@@ -297,7 +297,9 @@ export function initActivityPage({ mount, request = libraryRequest, view = null,
     const channel = CHANNELS[item.channel?.kind] || 'the channel';
     const ai = AI_NAMES[step.ai] || step.ai || '';
     switch (step.step) {
-      case 'received': return item.person?.you ? `You wrote in ${channel}` : `Message from ${personWords(item)} on ${channel}`;
+      // In a person's chat the owner's own words are a note to the Expert, never sent on the channel.
+      case 'received': return item.person?.you ? (item.channel?.kind && item.channel.kind !== 'chat' ? 'You wrote a note to the Expert' : `You wrote in ${channel}`)
+        : `Message from ${personWords(item)} on ${channel}`;
       case 'started': return `${step.by === 'schedule' ? 'Started by a schedule' : 'Started by you'}${ai ? ` on ${ai}` : ''}${step.model ? ` (${step.model})` : ''}`;
       case 'finished': return { completed: 'Finished', failed: 'Failed', cancelled: 'Stopped' }[step.state] || 'Ended';
       case 'event': return eventLabel(step.event_type) + (ai ? ` · ${ai}` : '');

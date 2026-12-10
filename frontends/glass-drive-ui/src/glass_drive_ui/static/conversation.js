@@ -94,6 +94,16 @@ function assistantMessage(text, writing=false) {
   message.innerHTML=markdown.render(text);
   return message;
 }
+// In one person's chat the owner writes a note to the Expert; the person never sees it.
+const notesPath = () => `/api/expert-conversations/${encodeURIComponent(conversationId)}/notes`;
+function noteWords(message) {
+  return String(message || '').startsWith('Note from your owner') && message.includes('\n\n') ? message.slice(message.indexOf('\n\n') + 2) : message;
+}
+function showPersonChat(chat) {
+  $('note-hint').hidden = !chat;
+  $('note-hint').textContent = chat ? `You're writing to ${chat.expert} as its owner. ${chat.person} doesn't see this. Anything for ${chat.person} waits for your Approve.` : '';
+  if (chat) $('message').placeholder = `Write to ${chat.expert}`;
+}
 function csrf() {
   return readAuthCookie('glasshive_csrf');
 }
@@ -106,6 +116,8 @@ async function api(path, method='GET', body) {
     if (response.status === 403) throw new Error('This conversation is not available to this account.');
     if ([400, 409, 503].includes(response.status) && typeof result.detail === 'string' && result.detail.length <= 300)
       throw new Error(result.detail);
+    if ([409, 422].includes(response.status) && typeof result.detail?.message === 'string' && result.detail.message.length <= 300)
+      throw new Error(result.detail.message);
     throw new Error('Could not complete that action. Try again.');
   }
   return result;
@@ -129,6 +141,8 @@ function action(label, fn) {
 }
 function render(snapshot) {
   latest=snapshot;
+  const personChat=snapshot.person_chat || null;
+  showPersonChat(personChat);
   if (libraryOwnerReady && !librarySelectionDirty && Array.isArray(snapshot.library?.refs)) {
     chatLibrary.setRefs(snapshot.library?.refs, snapshot.library.refs.map(ref => { const item = (snapshot.library.items || []).find(item => item.item_id === ref.item_id); return item ? `${item.name} · v${item.version}` : 'Saved Library item'; }));
   }
@@ -143,7 +157,8 @@ function render(snapshot) {
   $('empty').hidden=snapshot.turns.length>0;
   const messages=[];
   for (const turn of snapshot.turns) {
-    if (turn.origin === 'interactive') messages.push(node('div',turn.message,'message user'));
+    if (turn.origin === 'interactive') messages.push(!personChat ? node('div',turn.message,'message user')
+      : turn.from_owner ? node('div',noteWords(turn.message),'message user') : node('div',turn.message,'message person'));
     if (turn.response_json) {
       const response=JSON.parse(turn.response_json);
       for (const choice of response.choices || []) if (choice.message?.content) messages.push(assistantMessage(choice.message.content));
@@ -154,12 +169,15 @@ function render(snapshot) {
     if (turn.origin === 'interactive' && turn.blocker && !turn.response_json && turn.request_id) {
       const ended=node('div',`${endedMessage(turn.blocker)} Your message is saved.`,'message');
       const resendKey=`resend:${turn.turn_id}`;
-      if (!endedSetupRequired.has(turn.blocker) && resendKey.length<=160 && !snapshot.turns.some((item) => item.turn_id===resendKey)) {
-        ended.append(action('Send again',() => api(`${base}/${encodeURIComponent(conversationId)}/turns`,'POST',{
-          idempotency_key:resendKey,message:turn.message,
-        })));
+      // A person's own message is theirs: it is not sent again or edited from here.
+      const resendable=!personChat || turn.from_owner;
+      const savedKey=personChat ? `owner-${resendKey}` : resendKey;
+      if (resendable && !endedSetupRequired.has(turn.blocker) && resendKey.length<=(personChat ? 150 : 160) && !snapshot.turns.some((item) => item.turn_id===savedKey)) {
+        ended.append(action('Send again',() => personChat
+          ? api(notesPath(),'POST',{idempotency_key:resendKey,message:noteWords(turn.message)})
+          : api(`${base}/${encodeURIComponent(conversationId)}/turns`,'POST',{idempotency_key:resendKey,message:turn.message})));
       }
-      ended.append(action('Edit',async () => {$('message').value=turn.message;$('message').focus();autoResizeMessage();}));
+      if (resendable) ended.append(action('Edit',async () => {$('message').value=noteWords(turn.message);$('message').focus();autoResizeMessage();}));
       messages.push(ended);
     } else if (turn.origin === 'interactive' && turn.blocker && !turn.response_json && turn.retry_after_at) {
       messages.push(node('div',`${blockerMessage(turn.blocker)} Your message is saved and will start automatically.`,'message'));
@@ -389,7 +407,9 @@ $('composer').addEventListener('submit',async(event)=>{
     if(draftText!==message || draftLibrarySignature!==librarySignature){draftKey=crypto.randomUUID();draftText=message;draftLibrarySignature=librarySignature;}
     const submittedKey=draftKey;
     try {
-      const receipt=await api(`${base}/${encodeURIComponent(conversationId)}/turns`,'POST',{idempotency_key:submittedKey,message,...(librarySelectionDirty || !latest ? {library_refs:selectedLibrary} : {})});
+      const receipt=latest?.person_chat
+        ? await api(notesPath(),'POST',{idempotency_key:submittedKey,message})
+        : await api(`${base}/${encodeURIComponent(conversationId)}/turns`,'POST',{idempotency_key:submittedKey,message,...(librarySelectionDirty || !latest ? {library_refs:selectedLibrary} : {})});
       $('message').value='';autoResizeMessage();draftText='';draftKey='';draftLibrarySignature='';librarySelectionDirty=false;
       if(receipt.state==='blocked')$('status').textContent='Your message is saved. The assistant is not available yet.';
       await refresh();
@@ -401,7 +421,9 @@ $('composer').addEventListener('submit',async(event)=>{
         snapshot=await api(`${base}/${encodeURIComponent(conversationId)}`);
         render(snapshot);
       } catch (_) { /* Keep the draft for an idempotent retry. */ }
-      const saved=snapshot?.turns?.find((turn) => turn.origin==='interactive' && turn.turn_id===submittedKey && turn.message===message);
+      const saved=snapshot?.person_chat
+        ? snapshot.turns.find((turn) => turn.turn_id===`owner-${submittedKey}` && noteWords(turn.message)===message.trim())
+        : snapshot?.turns?.find((turn) => turn.origin==='interactive' && turn.turn_id===submittedKey && turn.message===message);
       if (!saved) throw error;
       $('message').value='';autoResizeMessage();draftText='';draftKey='';draftLibrarySignature='';librarySelectionDirty=false;
       clearError();

@@ -295,6 +295,12 @@ def install_coordinator_routes(app, coordinator, principal: Callable, default_co
     @router.post("/conversations/{conversation_id}/turns")
     def submit(conversation_id: str, payload: TurnInput, request: Request):
         identity = (*principal(request), conversation_id)
+        experts = getattr(coordinator, "experts", None)
+        if (experts is not None and experts.person_chat(conversation_id) is not None
+                and not experts.has_turn(conversation_id, payload.idempotency_key)):
+            # A person's chat on a channel: a new message here would be answered straight to the person. The
+            # owner writes a note instead, which the person never sees. Retrying a saved turn stays as it was.
+            raise HTTPException(409, "This is a person's chat: write a note to the Expert instead")
         invoke(coordinator.accept_turn, *identity, payload.idempotency_key, payload.message, payload.goals,
                None if payload.library_refs is None else [ref.model_dump() for ref in payload.library_refs])
         return invoke(coordinator.start_turn, *identity, payload.idempotency_key)

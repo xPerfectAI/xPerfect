@@ -1329,6 +1329,11 @@ class CoordinatorService:
                 turn["response_json"] = canonical(project_coordinator_response(
                     self.service, tenant, owner, str(turn["request_id"]), response))
         experts = getattr(self, "experts", None)
+        person_chat = experts.person_chat(conversation_id) if experts is not None and config.expert is not None else None
+        if person_chat is not None:
+            # In a person's chat the owner writes to the Expert; the page shows which turns the owner wrote.
+            for turn in turns:
+                turn["from_owner"] = turn["origin"] == "interactive" and experts.owner_turn(conversation_id, turn["turn_id"])
         if include_history and experts is not None and config.expert is not None and experts.shows_writing(conversation_id):
             # Words appear while they are written only where nothing can be held (the owner's own Chat).
             for turn in turns:
@@ -1337,6 +1342,7 @@ class CoordinatorService:
                     if written.strip():
                         turn["partial_reply"] = written
         return {"conversation_id": conversation_id, "model": config.model, "effort": config.effort,
+                **({"person_chat": person_chat} if person_chat is not None else {}),
                 **self._available_workers(tenant, owner, conversation),
                 "max_goals": config.max_goals, "routes": [{k: v for k, v in r.model_dump().items() if k != "bootstrap_bundle"} for r in config.routes],
                 # Status and results remain readable after a scoped origin is
