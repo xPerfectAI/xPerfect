@@ -610,8 +610,9 @@ class ExpertService:
         config = self._role_config(tenant, owner, spec.team.coordinate)
         # The owner's instructions travel with every Worker of the job (its standing instructions),
         # fixed when the job starts, so they hold whatever the coordinator writes in a dispatch.
-        owner_rules = (_prompt("expert-worker.md").strip() + "\n\n" + spec.instructions.strip()
-                       if spec.instructions.strip() else "")
+        # Every Worker is told first to contact no one itself, then the owner's instructions follow, if any.
+        owner_rules = _prompt("expert-worker.md").strip() + ("\n\n" + spec.instructions.strip()
+                                                            if spec.instructions.strip() else "")
         # The Skills the owner chose for this Expert reach its Workers the native way, fixed at job start.
         skills = self._expert_skills(tenant, owner, template)
         sandboxed = spec.workspace.kind == "sandboxed"

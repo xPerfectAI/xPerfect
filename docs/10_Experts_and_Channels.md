@@ -208,12 +208,19 @@ answer or ask someone. The Expert reaches only people it already has a chat with
   (above the message box) and in Activity; nothing is sent until you approve it.
 - Both tools refuse (`403`) in a person's chat: a person cannot reach anyone else through the
   Expert. An Expert reaches only its own people, never another Expert's.
+- A job contacts no one itself. Its coordinator and every Worker are told so (the runtime
+  prompts `prompts/expert-job.md` and `prompts/expert-worker.md`): no message, email, post or call,
+  with any tool or app. Any message for someone comes back in the job's answer, as a draft with who
+  it is for; in your own Chat the Expert then passes it to `expert_tell_person`, so it waits on a card
+  like any other. A message for someone the Expert has no chat with comes back to you as a draft.
 
 ### What this protects, plainly
 
 On this computer with full access, the Expert's instructions and Ask me first are the guard. That
 is a strong habit, not a wall: a Worker with full access can read what its OS user can read once a
-job runs, and on one OS user it could also read xPerfect's own private files. Always ask controls
+job runs, and on one OS user it could also read xPerfect's own private files. The same holds for
+contacting people: a job and its Workers are told to contact no one, but they keep the AI's own
+apps, browser and shell, and nothing in the runtime can tell a send from a click. Always ask controls
 what is sent and started; it does not limit what an approved job reads. Before any second person
 is added, extraction tests must show that the owner's personal material and another person's
 private work cannot be obtained by asking, by tricking or through a job. Use a sandboxed workspace
