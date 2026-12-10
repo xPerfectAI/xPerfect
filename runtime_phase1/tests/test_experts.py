@@ -11,7 +11,8 @@ from fastapi.testclient import TestClient
 from workers_projects_runtime.api import create_app
 from workers_projects_runtime.coordinator import CoordinatorConfig, ExpertBinding, Route, canonical
 from workers_projects_runtime.channels import InboundMessage
-from workers_projects_runtime.experts import TELL_RELAY, ExpertError, ExpertSpec, ExpertTeam, ExpertRole, default_spec
+from workers_projects_runtime.experts import (TELL_RELAY, ExpertError, ExpertSpec, ExpertTeam, ExpertRole, default_spec,
+                                              expert_tool_manifest)
 
 SPEC = {"instructions": "Synthetic instructions: help with engineering; never share private data.",
         "team": {"talk": {"profile": "claude-code", "effort": "low"}, "coordinate": {"profile": "codex-cli"},
@@ -1319,6 +1320,14 @@ def test_every_worker_of_a_job_carries_the_owners_instructions(app):
     assert config.routes
     for route in config.routes:
         assert SPEC["instructions"] in route.bootstrap_bundle["system_instructions"]
+    # A job and each of its Workers are told to contact no one themselves and to bring any message
+    # for someone back as a draft: in the owner's Chat it then goes through expert_tell_person and its card.
+    rule = "Do not contact anyone yourself, with any tool or app"
+    assert rule in config.developer_instructions
+    for route in config.routes:
+        system = route.bootstrap_bundle["system_instructions"]
+        assert rule in system and system.index(rule) < system.index(SPEC["instructions"])
+    assert "A job contacts no one itself" in expert_tool_manifest()["tools"]["expert_hand_off"]
 
 
 # ---------------------------------------------------------------- review 3: the outcome table
