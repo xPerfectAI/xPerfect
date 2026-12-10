@@ -97,8 +97,10 @@ function assistantMessage(text, writing=false) {
 }
 // In one person's chat the owner writes a note to the Expert; the person never sees it.
 const notesPath = () => `/api/expert-conversations/${encodeURIComponent(conversationId)}/notes`;
+// A note sent from the owner's own Chat shows the owner's typed words; what the Expert noted there follows them.
 function noteWords(message) {
-  return String(message || '').startsWith('Note from your owner') && message.includes('\n\n') ? message.slice(message.indexOf('\n\n') + 2) : message;
+  if (!(String(message || '').startsWith('Note from your owner') && message.includes('\n\n'))) return message;
+  return message.slice(message.indexOf('\n\n') + 2).split("\n\nWhat you noted in your owner's own Chat:\n")[0];
 }
 // A person's message arrives framed with who wrote, where and when; the page shows their own words.
 function personWords(message) {

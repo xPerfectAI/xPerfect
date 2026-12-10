@@ -264,6 +264,8 @@ EXPERT_TABLES = frozenset({"expert_conversations", "expert_jobs", "expert_review
 # signed-in note and the owner's own No give a turn this id; a person's message never does.
 OWNER_TURN_PREFIX = "owner-"
 OWNER_NOTE_HEADER = "Note from your owner"
+# In a note sent from the owner's own Chat, the owner's typed words come first; what the Expert noted there follows.
+TELL_RELAY = "\n\nWhat you noted in your owner's own Chat:\n"
 
 # An approval not yet carried out: its job still held, or its reply not yet out of its hold. Carrying it out
 # writes exactly that effect, so the effect is the record that it was released (no flag to fall out of step).
@@ -1484,7 +1486,14 @@ class ExpertService:
 
     @staticmethod
     def _person_words(message: str) -> str:
-        """The person's own words (or the owner's note), without the frame added on delivery."""
+        """The person's own words, or the owner's note as the owner wrote it, without the frame added on delivery
+        (and, for a note sent from the owner's own Chat, without what the Expert noted there)."""
+        body = ExpertService._frame_body(message)
+        return body.split(TELL_RELAY, 1)[0] if message.startswith(OWNER_NOTE_HEADER) else body
+
+    @staticmethod
+    def _frame_body(message: str) -> str:
+        """Everything after the frame added on delivery."""
         if message.startswith(("New message from ", OWNER_NOTE_HEADER)) and "\n\n" in message:
             return message.split("\n\n", 1)[1]
         return message
@@ -1718,7 +1727,7 @@ class ExpertService:
             raise ExpertError("Only a message your owner typed in their Chat, or the results of a job it started, can "
                               "reach another person. Nothing was sent.", status=403)
         words = str(self._original_message(conversation_id, typed)).strip()
-        note = message if words == message else f"{message}\n\nYour owner's own words in their Chat with you:\n{words}"
+        note = words if words == message else f"{words}{TELL_RELAY}{message}"
         key = "chat-" + hashlib.sha256(
             "\0".join((conversation_id, source_turn_id, idempotency_key, person_chat_id)).encode()).hexdigest()[:32]
         sent = self.owner_note(tenant, owner, person_chat_id, key=key, note=note)
@@ -1811,7 +1820,7 @@ class ExpertService:
             conn.execute("BEGIN IMMEDIATE")
             existing = conn.execute("SELECT message FROM coordinator_turns WHERE conversation_id=? AND turn_id=?",
                                     (conversation_id, turn_id)).fetchone()
-            if existing is not None and self._person_words(existing["message"]) != note:
+            if existing is not None and self._frame_body(existing["message"]) != note:
                 raise ExpertError("This note key was already used for a different note")
             closed, _for_good = self.closed_reason(conn, speaker)
             if closed:

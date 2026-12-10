@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from workers_projects_runtime.api import create_app
 from workers_projects_runtime.coordinator import CoordinatorConfig, ExpertBinding, Route, canonical
 from workers_projects_runtime.channels import InboundMessage
-from workers_projects_runtime.experts import ExpertError, ExpertSpec, ExpertTeam, ExpertRole, default_spec
+from workers_projects_runtime.experts import TELL_RELAY, ExpertError, ExpertSpec, ExpertTeam, ExpertRole, default_spec
 
 SPEC = {"instructions": "Synthetic instructions: help with engineering; never share private data.",
         "team": {"talk": {"profile": "claude-code", "effort": "low"}, "coordinate": {"profile": "codex-cli"},
@@ -3901,8 +3901,9 @@ def test_the_owners_chat_tells_a_person_through_their_chat_and_only_from_there(a
     framed = scalar(application, "SELECT message FROM coordinator_turns WHERE conversation_id=? AND turn_id=?",
                     person, sent["turn_id"])
     assert framed.startswith("Note from your owner") and "Synthetic Person does not see this note" in framed
-    assert experts._person_words(framed) == (
-        "Tell them the review moved to Friday.\n\nYour owner's own words in their Chat with you:\n" + words)
+    # The Expert reads the owner's typed words, then what it noted; the owner sees only their own words.
+    assert experts._frame_body(framed) == words + TELL_RELAY + "Tell them the review moved to Friday."
+    assert experts._person_words(framed) == words
     assert experts.tell_person("local", owner, own, person_chat_id=person, message="Tell them the review moved to Friday.",
                                idempotency_key="t1", source_turn_id=turn) == sent
 
@@ -3911,7 +3912,7 @@ def test_the_owners_chat_tells_a_person_through_their_chat_and_only_from_there(a
                       source_turn_id=sent["turn_id"])
     [card] = client.get("/v1/expert-reviews").json()["items"]
     assert (card["conversation_id"], card["state"], card["asked_by_owner"]) == (person, "pending", True)
-    assert words in card["asked"]
+    assert card["asked"] == words
     channels.reconcile_once()
     assert client.post(claim).json()["items"] == []
 
@@ -3949,4 +3950,4 @@ def test_the_owners_chat_tells_a_person_through_their_chat_and_only_from_there(a
                                 idempotency_key="t6", source_turn_id=results)
     framed = scalar(application, "SELECT message FROM coordinator_turns WHERE conversation_id=? AND turn_id=?",
                     person, later["turn_id"])
-    assert experts._person_words(framed).endswith("Your owner's own words in their Chat with you:\n" + words)
+    assert experts._frame_body(framed) == words + TELL_RELAY + "Tell them it is on Friday at ten."
