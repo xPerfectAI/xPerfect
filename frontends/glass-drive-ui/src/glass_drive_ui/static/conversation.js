@@ -199,6 +199,8 @@ function renderFilters() {
     [item.person, channels.length>1 && !channelFilter ? channelName(item.channel) : '', named[item.person]>1 && item.last_at ? when(item.last_at) : '']
       .filter(Boolean).join(' · '))));
   $('filter-person').value=expertChat?.person ? conversationId : '';
+  // Nobody to filter by yet: the Expert's own chat is all there is.
+  $('chat-filters').hidden=!expertChats.length && !expertChat?.person;
 }
 async function loadExpertChats() {
   try { expertChats=(await api(`/api/experts/${encodeURIComponent(expertChat.lineage_id)}/chats`)).items || []; } catch (_) { expertChats=[]; }

@@ -58,6 +58,11 @@ const people = $('filter-person').children.map((o) => [o.value, o.textContent]);
 if (JSON.stringify(people) !== JSON.stringify([['', 'Your chat'], ['pat-1', 'Pat'], ['sam-1', 'Sam']])) throw new Error(JSON.stringify(people));
 const channels = $('filter-channel').children.map((o) => [o.value, o.textContent]);
 if (JSON.stringify(channels) !== JSON.stringify([['', 'All channels'], ['Teams', 'Teams']])) throw new Error(JSON.stringify(channels));
+if ($('chat-filters').hidden) throw new Error('filters hidden although the Expert has people');
+// An Expert with nobody to filter by shows no filters.
+const kept = expertChats; expertChats = []; renderFilters();
+if (!$('chat-filters').hidden) throw new Error('empty filters shown');
+expertChats = kept; renderFilters();
 if ($('expert-caret').hidden || $('expert-switch').attributes['aria-disabled'] !== 'false') throw new Error('two Experts offer a switch');
 if (calls.some(([method, path]) => path.includes('/chats') && !path.startsWith('/api/experts/lin-1/'))) throw new Error('chats of another Expert');
 // Ask me first: three choices beside Send, the Expert's own setting checked.
