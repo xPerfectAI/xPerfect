@@ -1,2 +1,2 @@
 /* Needs you on pages that do not load the main theme: the count circle on the Activity tab. */
-.needs-you-count{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;margin-left:6px;border-radius:999px;background:var(--danger,#c0392b);color:#fff;font-size:.7rem;font-weight:700;line-height:1;vertical-align:middle}
+.needs-you-count{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;margin-left:6px;border-radius:999px;background:var(--danger,#c0392b);color:light-dark(#fff,#17191e);font-size:.7rem;font-weight:700;line-height:1;vertical-align:middle}

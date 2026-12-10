@@ -57,7 +57,7 @@
 .needs-you-inline .needs-you-card{padding:14px 16px;border-radius:16px;background:var(--panel);border:1px solid var(--line);box-shadow:0 1px 2px light-dark(rgba(0,0,0,.04),rgba(0,0,0,.2)),0 12px 32px light-dark(rgba(17,24,39,.06),rgba(0,0,0,.28))}
 @media (prefers-reduced-motion:no-preference){.needs-you-inline .needs-you-card{animation:needs-you-in .22s cubic-bezier(.16,1,.3,1)}}
 @keyframes needs-you-in{from{transform:translateY(6px);opacity:0}to{transform:none;opacity:1}}
-.needs-you-count{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;margin-left:6px;border-radius:999px;background:var(--danger);color:#fff;font-size:.7rem;font-weight:700;line-height:1;vertical-align:middle;font-variant-numeric:tabular-nums}
+.needs-you-count{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;margin-left:6px;border-radius:999px;background:var(--danger);color:light-dark(#fff,#17191e);font-size:.7rem;font-weight:700;line-height:1;vertical-align:middle;font-variant-numeric:tabular-nums}
 @media (max-width:560px){.needs-you-actions .needs-you-note{flex-basis:100%}.needs-you-actions button{flex:1 1 0}}
 .expert-library{display:grid;gap:6px}
 
