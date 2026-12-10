@@ -345,7 +345,11 @@ export function initNeedsYou({ request = libraryRequest, mount = null, tab = nul
       await request('/api/expert-reviews/' + encodeURIComponent(item.review_id) + '/decision', { method: 'POST', body });
       done.unshift({ id: item.review_id, text: outcome(item, decision, edited) }); done.splice(3);
       await refresh();
-    } catch (error) { buttons.forEach(b => { b.disabled = false; }); alertIn(item, error.message); }
+    } catch (error) {
+      buttons.forEach(b => { b.disabled = false; });
+      // A request that never reached xPerfect decided nothing; the owner can press again.
+      alertIn(item, error instanceof TypeError ? 'Could not reach xPerfect. Nothing was decided; try again.' : error.message);
+    }
   }
   function alertIn(item, text) { const card = section?.querySelector(`[data-review="${item.review_id}"] .needs-you-error`); if (card) { card.textContent = text; card.hidden = false; } }
   function card(item) {
