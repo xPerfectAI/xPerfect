@@ -467,7 +467,7 @@ export function initNeedsYou({ request = libraryRequest, mount = null, tab = nul
         }
         const who = n.channel === 'chat' ? ' in your Chat' : n.person ? ` for ${n.person}` : '';
         const text = n.kind === 'backup'
-          ? `Backup took over${who}: ${aiName(n.backup_ai)} answered because ${aiName(n.ai)} is at its limit${n.until ? ` until ${clock(n.until)}` : ''}.`
+          ? `Backup took over${who}: ${aiName(n.backup_ai)} answered because ${aiName(n.ai)} ${n.reason === 'provider_auth_missing' ? 'is signed out on this computer' : `is at its limit${n.until ? ` until ${clock(n.until)}` : ''}`}.`
           : `Could not answer${who}: ${aiName(n.ai)} is at its limit and no backup took over.`;
         const line = node('p', 'expert-notice'); line.append(node('strong', '', n.expert), node('span', '', ` · ${age(n.at)} · ${text}`));
         recent.append(line);

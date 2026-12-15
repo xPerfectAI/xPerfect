@@ -32,6 +32,18 @@ xPerfect is licensed under [Apache 2.0](LICENSE); this does not change GlassHive
 
 [Visual user guide](https://www.xperfect.ai/docs/) · [Website changelog](https://www.xperfect.ai/changelog/)
 
+## 2026-12-15 — When an expert's main AI is signed out, its backup answers.
+
+> **Summary:** If the AI an expert talks with is signed out on this computer, a message now goes to the expert's backup AI before anything starts, instead of failing. The next message after signing back in goes to the main AI again.
+>
+> **Example:** Claude Code is signed out on the expert's computer and a colleague messages the expert on Teams. Codex, the expert's backup, answers, and Activity says the backup took over because Claude is signed out on this computer.
+>
+> **Topics:** Experts, Reliability
+
+- **Benefit:** An expert keeps answering when its main AI's sign-in ends, as long as its backup is signed in.
+
+- **Fixed:** A message to an expert whose main AI was signed out on this computer failed even with a signed-in backup: the sign-in check refused it before the backup could take over, and it also closed the backup Worker the conversation was using. The backup now takes over before the turn starts, and the conversation keeps its backup Worker while the main AI stays signed out.
+
 ## 2026-12-10 — Tell your expert something about one person. Only what you approve reaches them.
 
 > **Summary:** Open the chat of someone who messages your expert and write to the expert yourself: ask it to check an earlier answer, follow up or apologise. That person does not see your note or the expert's reply to you. Anything the expert wants to send them waits under Needs you until you approve it. A chat that reaches its AI's usage limit now carries on with the expert's current talking AI until the limit resets.
