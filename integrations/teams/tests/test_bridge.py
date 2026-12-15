@@ -1,13 +1,14 @@
 """Recorded-shape Teams activities against a fake xPerfect runtime."""
 import asyncio
+import base64
 import json
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
-from xperfect_teams.bridge import (FIRST_START_WAITS, Bridge, Readiness, RuntimeClient, inbound_message,
-                                   start_with_retries)
+from xperfect_teams.bridge import (FIRST_START_WAITS, PICTURES_PER_MESSAGE, Bridge, Readiness, RuntimeClient,
+                                   inbound_message, read_pictures, send_reply, start_with_retries)
 
 
 def activity(activity_id="act-1", text="Hello", sender="00000000-0000-0000-0000-00000000000a"):
@@ -227,3 +228,141 @@ def test_a_claim_asks_the_core_to_answer_as_soon_as_a_reply_is_ready():
     assert asyncio.run(bridge.deliver_once(send, wait=5.0)) == 1
     assert asyncio.run(bridge.deliver_once(send)) == 0
     assert runtime.claims == [{"limit": "10", "wait": "5"}, {"limit": "10"}]
+
+
+# ---------------------------------------------------------------- pictures and threads
+
+PNG_BYTES = b"\x89PNG\r\n\x1a\nsynthetic"
+
+
+class FakeFile:
+    """The shape of the SDK's IncomingFile: a name, a style, and download() giving bytes and a type."""
+
+    def __init__(self, data=PNG_BYTES, content_type="image/png", style="inlineImage", fails=False):
+        self.name, self.attachment_style, self.content_type = "synthetic.png", style, content_type
+        self._data, self._fails = data, fails
+
+    async def download(self):
+        if self._fails:
+            raise RuntimeError("synthetic download refused")
+        return SimpleNamespace(bytes=self._data, content_type=self.content_type)
+
+
+class FakeFiles:
+    def __init__(self, *items):
+        self.items = list(items)
+
+    async def list(self):
+        return self.items
+
+
+def with_pictures(act, count=1):
+    act.attachments = [SimpleNamespace(content_type="image/*")] * count
+    return act
+
+
+def test_a_picture_without_words_is_sent_on_as_a_picture():
+    runtime, bridge = make()
+    result = asyncio.run(bridge.on_message(with_pictures(activity(text="")), files=FakeFiles(FakeFile())))
+    assert result["accepted"] is True
+    sent = runtime.inbound[0]
+    assert sent["text"] == "" and "unreadable_pictures" not in sent
+    assert sent["pictures"] == [{"name": "synthetic.png", "content_type": "image/png",
+                                 "data_base64": base64.b64encode(PNG_BYTES).decode("ascii")}]
+
+
+def test_a_picture_that_cannot_be_read_is_counted_and_the_message_still_goes():
+    runtime, bridge = make()
+    files = FakeFiles(FakeFile(fails=True), FakeFile(content_type="image/bmp"), FakeFile(data=b""))
+    asyncio.run(bridge.on_message(with_pictures(activity(text="see this"), 3), files=files))
+    assert runtime.inbound[0]["unreadable_pictures"] == 3 and "pictures" not in runtime.inbound[0]
+    assert runtime.inbound[0]["text"] == "see this"
+
+
+def test_pictures_beyond_the_cores_limit_are_counted_not_sent():
+    pictures, unreadable = asyncio.run(read_pictures(FakeFiles(*[FakeFile() for _ in range(PICTURES_PER_MESSAGE + 2)])))
+    assert len(pictures) == PICTURES_PER_MESSAGE and unreadable == 2
+
+
+def test_other_files_are_not_read_as_pictures():
+    pictures, unreadable = asyncio.run(read_pictures(FakeFiles(FakeFile(content_type="application/pdf", style="file"))))
+    assert pictures == [] and unreadable == 0
+
+
+def test_a_message_from_a_group_chat_reads_no_pictures():
+    runtime, bridge = make()
+    group = with_pictures(activity(text=""))
+    group.conversation.conversation_type = "groupChat"
+    files = FakeFiles(FakeFile(fails=True))
+    assert asyncio.run(bridge.on_message(group, files=files))["accepted"] is False
+    assert runtime.inbound == []
+
+
+def test_a_reply_in_a_thread_names_the_thread_and_a_thread_start_does_not():
+    act = activity(activity_id="1700000000200", text="draft my reply here")
+    act.channel_data = SimpleNamespace(reply_chain=SimpleNamespace(id="1700000000100"),
+                                       chat=SimpleNamespace(id="19:synthetic@unq.gbl.spaces"), tenant=None)
+    assert inbound_message(act)["reply_chain"] == {"chat_id": "19:synthetic@unq.gbl.spaces", "root_id": "1700000000100"}
+    start = activity(activity_id="1700000000100")
+    start.channel_data = SimpleNamespace(reply_chain=SimpleNamespace(id="1700000000100"),
+                                         chat=SimpleNamespace(id="19:synthetic@unq.gbl.spaces"), tenant=None)
+    assert "reply_chain" not in inbound_message(start)
+    assert "reply_chain" not in inbound_message(activity())
+
+
+class FakeApp:
+    def __init__(self, reply_error=None):
+        self.calls, self.reply_error = [], reply_error
+
+    async def reply(self, chat, root, text, service_url=None):
+        self.calls.append(("reply", chat, root, text))
+        if self.reply_error:
+            raise self.reply_error
+        return SimpleNamespace(id="thread-message")
+
+    async def send(self, conversation, text, service_url=None):
+        self.calls.append(("send", conversation, text))
+        return SimpleNamespace(id="chat-message")
+
+
+THREADED = {"conversation_id": "a:synthetic-chat", "service_url": "https://smba.example.invalid/",
+            "chat_id": "19:synthetic@unq.gbl.spaces", "reply_chain_id": "1700000000100"}
+
+
+def refused(status):
+    """What the SDK's own HTTP client raises when Teams refuses a request (raise_for_status in httpx2)."""
+    import httpx2
+    return httpx2.HTTPStatusError("refused", request=httpx2.Request("POST", "https://smba.example.invalid/"),
+                                  response=httpx2.Response(status))
+
+
+def test_an_answer_goes_into_the_thread_of_the_message_it_answers():
+    app = FakeApp()
+    assert asyncio.run(send_reply(app, THREADED, "SYNTHETIC")) == "thread-message"
+    assert app.calls == [("reply", "19:synthetic@unq.gbl.spaces", "1700000000100", "SYNTHETIC")]
+
+
+def test_an_answer_without_a_thread_goes_to_the_chat():
+    app = FakeApp()
+    assert asyncio.run(send_reply(app, {"conversation_id": "a:synthetic-chat"}, "SYNTHETIC")) == "chat-message"
+    assert app.calls == [("send", "a:synthetic-chat", "SYNTHETIC")]
+
+
+def test_a_thread_teams_refuses_falls_back_to_the_chat_once():
+    app = FakeApp(reply_error=refused(404))
+    assert asyncio.run(send_reply(app, THREADED, "SYNTHETIC")) == "chat-message"
+    assert [call[0] for call in app.calls] == ["reply", "send"]
+
+
+def test_a_refusal_from_the_server_side_is_not_a_reason_to_post_again():
+    app = FakeApp(reply_error=refused(502))
+    with pytest.raises(Exception):
+        asyncio.run(send_reply(app, THREADED, "SYNTHETIC"))
+    assert [call[0] for call in app.calls] == ["reply"]
+
+
+def test_an_unknown_thread_outcome_is_not_posted_again():
+    app = FakeApp(reply_error=httpx.ReadTimeout("synthetic timeout"))
+    with pytest.raises(httpx.ReadTimeout):
+        asyncio.run(send_reply(app, THREADED, "SYNTHETIC"))
+    assert [call[0] for call in app.calls] == ["reply"]

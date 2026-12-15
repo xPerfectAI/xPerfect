@@ -12,7 +12,7 @@ import logging
 import os
 from pathlib import Path
 
-from .bridge import Bridge, Readiness, RuntimeClient, start_with_retries
+from .bridge import Bridge, Readiness, RuntimeClient, send_reply, start_with_retries
 
 CLAIM_WAIT_S = 2.0  # how long one claim waits at the core for a reply to be ready (the core's own limit too)
 
@@ -48,11 +48,11 @@ async def run(args: argparse.Namespace) -> None:
 
     @app.on_message
     async def on_message(ctx):  # noqa: ANN001 - the SDK's context type
-        await bridge.on_message(ctx.activity, lambda: ctx.send(TypingActivityInput()))
+        # ctx.files is the SDK's own access to the message's pictures and files, with the bot's credential.
+        await bridge.on_message(ctx.activity, lambda: ctx.send(TypingActivityInput()), files=ctx.files)
 
     async def send(thread_ref: dict, text: str) -> str:
-        sent = await app.send(thread_ref["conversation_id"], text, service_url=thread_ref.get("service_url") or None)
-        return str(getattr(sent, "id", "") or "")
+        return await send_reply(app, thread_ref, text)
 
     async def deliveries() -> None:
         loop = asyncio.get_running_loop()

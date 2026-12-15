@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 from typing import Any, Awaitable, Callable
 
@@ -107,42 +108,126 @@ def _value(obj: Any, *names: str) -> Any:
     return obj
 
 
-def inbound_message(activity: Any, bot_id: str = "") -> dict | None:
-    """One Teams message as the core's typed inbound message; None for anything else."""
-    text = str(_value(activity, "text") or "").strip()
+# The pictures the core passes to the AI: its own types and limits for a picture in a message.
+PICTURE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+PICTURE_MAX_BYTES = 8 * 1024 * 1024
+PICTURES_PER_MESSAGE = 4
+
+
+def _personal_from_person(activity: Any, bot_id: str = "") -> bool:
+    """A message a person wrote in a personal chat. Personal chats only for now: a reply in a group chat or a
+    channel would be read by people the owner never listed. An unknown chat type is treated as shared."""
     sender = _value(activity, "from_") or _value(activity, "from")
     sender_id = str(_value(sender, "aad_object_id") or _value(sender, "id") or "")
-    if not text or not sender_id or (bot_id and str(_value(sender, "id") or "").endswith(bot_id)):
-        return None
+    if not sender_id or (bot_id and str(_value(sender, "id") or "").endswith(bot_id)):
+        return False
     conversation = _value(activity, "conversation")
-    # Personal chats only for now: a reply in a group chat or a channel would be read by people
-    # the owner never listed. An unknown chat type is treated as shared.
     kind = str(_value(conversation, "conversation_type") or _value(conversation, "conversationType") or "")
-    if kind != "personal" or _value(conversation, "is_group") is True:
+    return kind == "personal" and _value(conversation, "is_group") is not True
+
+
+def _reply_chain(activity: Any) -> dict | None:
+    """The Teams thread a message was written in: its chat and the message at the thread's start."""
+    root = str(_value(activity, "channel_data", "reply_chain", "id") or "")
+    chat = str(_value(activity, "channel_data", "chat", "id") or "")
+    if not root or not chat or root == str(_value(activity, "id") or ""):
         return None
+    return {"chat_id": chat, "root_id": root}
+
+
+def inbound_message(activity: Any, bot_id: str = "", pictures: list[dict] | None = None,
+                    unreadable_pictures: int = 0) -> dict | None:
+    """One Teams message as the core's typed inbound message; None for anything else. A message may be only
+    pictures; pictures that could not be read are counted, so the AI is told rather than left guessing."""
+    text = str(_value(activity, "text") or "").strip()
+    pictures = pictures or []
+    if not (text or pictures or unreadable_pictures) or not _personal_from_person(activity, bot_id):
+        return None
+    sender = _value(activity, "from_") or _value(activity, "from")
+    sender_id = str(_value(sender, "aad_object_id") or _value(sender, "id") or "")
+    conversation = _value(activity, "conversation")
     conversation_id = str(_value(conversation, "id") or "")
     tenant = str(_value(conversation, "tenant_id") or _value(activity, "channel_data", "tenant", "id") or "")
     timestamp = _value(activity, "timestamp")
+    chain = _reply_chain(activity)
     return {
         "activity_id": str(_value(activity, "id") or ""),
         "person": {"id": sender_id, "name": str(_value(sender, "name") or "")[:200], "tenant": tenant},
-        # One conversation per person and per Teams chat.
+        # One conversation per person and per Teams chat; a thread inside the chat stays in that conversation.
         "thread_key": f"{sender_id}:{conversation_id}",
         "thread_ref": {"conversation_id": conversation_id, "service_url": str(_value(activity, "service_url") or ""),
                        "tenant": tenant},
         "text": text,
         "sent_at": timestamp.isoformat() if hasattr(timestamp, "isoformat") else str(timestamp or ""),
+        **({"pictures": pictures} if pictures else {}),
+        **({"unreadable_pictures": unreadable_pictures} if unreadable_pictures else {}),
+        **({"reply_chain": chain} if chain else {}),
     }
+
+
+async def read_pictures(files: Any) -> tuple[list[dict], int]:
+    """The pictures on a message, read with the Teams SDK's own file access (ctx.files): each as its type and
+    bytes, within the core's limits. Returns the pictures and how many could not be read."""
+    try:
+        listed = await files.list()
+    except Exception:
+        logger.warning("could not list the message's files", exc_info=True)
+        return [], 0
+    candidates = [item for item in listed if getattr(item, "attachment_style", "") == "inlineImage"
+                  or str(getattr(item, "content_type", "") or "").lower() in PICTURE_TYPES]
+    pictures: list[dict] = []
+    unreadable = max(0, len(candidates) - PICTURES_PER_MESSAGE)
+    for item in candidates[:PICTURES_PER_MESSAGE]:
+        try:
+            downloaded = await item.download()
+            data, kind = bytes(downloaded.bytes), str(downloaded.content_type or "").lower()
+            if kind not in PICTURE_TYPES or not data or len(data) > PICTURE_MAX_BYTES:
+                raise ValueError(f"not a picture the AI can read ({kind or 'unknown type'}, {len(data)} bytes)")
+        except Exception:
+            logger.warning("could not read a picture on the message", exc_info=True)
+            unreadable += 1
+            continue
+        pictures.append({"name": str(getattr(item, "name", "") or "picture")[:200], "content_type": kind,
+                         "data_base64": base64.b64encode(data).decode("ascii")})
+    return pictures, unreadable
+
+
+async def send_reply(app: Any, thread_ref: dict, text: str) -> str:
+    """Send one message where its answer belongs: into the Teams thread of the message it answers when there is
+    one, else to the chat. A thread Teams refuses outright (4xx) falls back to the chat; an unknown outcome is
+    raised, so a message is never posted twice."""
+    service_url = thread_ref.get("service_url") or None
+    chat, root = thread_ref.get("chat_id"), thread_ref.get("reply_chain_id")
+    if chat and root:
+        try:
+            sent = await app.reply(chat, root, text, service_url=service_url)
+            return str(getattr(sent, "id", "") or "")
+        except Exception as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if not (isinstance(status, int) and 400 <= status < 500):
+                raise
+            logger.warning("Teams refused the reply in its thread (%s); sending it to the chat", status)
+    sent = await app.send(thread_ref["conversation_id"], text, service_url=service_url)
+    return str(getattr(sent, "id", "") or "")
 
 
 class Bridge:
     def __init__(self, client: RuntimeClient, *, bot_id: str = "") -> None:
         self.client, self.bot_id = client, bot_id
 
-    async def on_message(self, activity: Any, show_typing: Callable[[], Awaitable[Any]] | None = None) -> dict:
-        message = inbound_message(activity, self.bot_id)
+    async def on_message(self, activity: Any, show_typing: Callable[[], Awaitable[Any]] | None = None,
+                         files: Any = None) -> dict:
+        pictures, unreadable = [], 0
+        if files is not None and _value(activity, "attachments") and _personal_from_person(activity, self.bot_id):
+            pictures, unreadable = await read_pictures(files)
+        message = inbound_message(activity, self.bot_id, pictures, unreadable)
+        # Which parts arrived, never their content: what a real message carries is known from the first one.
+        logger.info("teams message: text=%s pictures=%d unreadable=%d attachments=%s thread=%s",
+                    bool(str(_value(activity, "text") or "").strip()), len(pictures), unreadable,
+                    [str(_value(item, "content_type") or "") for item in (_value(activity, "attachments") or [])],
+                    _reply_chain(activity) is not None)
         if message is None or not message["activity_id"]:
-            return {"accepted": False, "reason": "not_a_text_message"}
+            return {"accepted": False, "reason": "not_a_message"}
         result = await self.client.inbound(message)
         # A person who is not listed gets no answer; the owner sees them in xPerfect.
         if result.get("accepted") and not result.get("duplicate") and show_typing is not None:

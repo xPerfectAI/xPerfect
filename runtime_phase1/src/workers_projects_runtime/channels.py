@@ -14,9 +14,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from . import teams_admin
+from .deliverables import NATIVE_MEDIA_MAX_BYTES, NATIVE_MEDIA_MAX_ITEMS, NATIVE_MEDIA_MAX_TOTAL_BYTES
 from .coordinator import CoordinatorScopeError, StrictModel, canonical, digest
 from .experts import OWNER_TURN_PREFIX, ExpertError, ExpertService, reply_text
 
@@ -24,6 +25,11 @@ CHANNELS_SCHEMA_VERSION = 1
 CHANNEL_KINDS = ("teams", "slack")
 CHANNEL_LABELS = {"teams": "Teams", "slack": "Slack"}
 SENDING_TIMEOUT = timedelta(minutes=2)
+PICTURES_PER_MESSAGE = 4
+
+
+def _count(number: int, noun: str) -> str:
+    return f"{number} {noun}" + ("" if number == 1 else "s")
 
 
 class ChannelPerson(StrictModel):
@@ -33,13 +39,35 @@ class ChannelPerson(StrictModel):
     email: str = Field(default="", max_length=320)
 
 
+class ChannelPicture(StrictModel):
+    """A picture sent with a message, passed to the AI as the picture itself."""
+    name: str = Field(default="picture", max_length=200)
+    content_type: Literal["image/png", "image/jpeg", "image/gif", "image/webp"]
+    data_base64: str = Field(min_length=1, max_length=((NATIVE_MEDIA_MAX_BYTES + 2) // 3) * 4)
+
+
+class ReplyChain(StrictModel):
+    """The thread inside a chat that a message was written in: the chat, and the message the thread starts with."""
+    chat_id: str = Field(min_length=1, max_length=512)
+    root_id: str = Field(min_length=1, max_length=512)
+
+
 class InboundMessage(StrictModel):
     activity_id: str = Field(min_length=1, max_length=512)
     person: ChannelPerson
     thread_ref: dict[str, Any] = Field(default_factory=dict)
     thread_key: str = Field(min_length=1, max_length=512)
-    text: str = Field(min_length=1, max_length=100000)
+    text: str = Field(default="", max_length=100000)
     sent_at: str = Field(default="", max_length=64)
+    pictures: list[ChannelPicture] = Field(default_factory=list, max_length=PICTURES_PER_MESSAGE)
+    unreadable_pictures: int = Field(default=0, ge=0, le=50)
+    reply_chain: ReplyChain | None = None
+
+    @model_validator(mode="after")
+    def _says_something(self) -> "InboundMessage":
+        if not (self.text.strip() or self.pictures or self.unreadable_pictures):
+            raise ValueError("A message needs words or a picture")
+        return self
 
 
 class DeliveryResult(StrictModel):
@@ -324,14 +352,66 @@ class ChannelService:
         with self.store._connect() as conn:
             conn.execute("UPDATE channel_inbox SET conversation_id=? WHERE binding_id=? AND activity_id=?",
                          (cid, binding_id, message.activity_id))
+        context, images = self._message_context(binding_id, cid, message, CHANNEL_LABELS[binding["kind"]])
         wrapped = self.experts.wrap(message.text, channel=CHANNEL_LABELS[binding["kind"]], sender=person,
-                                    sent_at=message.sent_at)
-        self.experts.coordinator.accept_turn(tenant, owner, cid, turn_id, wrapped)
+                                    sent_at=message.sent_at, context=context)
+        self.experts.coordinator.accept_turn(tenant, owner, cid, turn_id, wrapped, images=images or None)
         try:
             self.experts.coordinator.start_turn(tenant, owner, cid, turn_id)
         except Exception:  # The turn is saved; the coordinator's maintenance starts it.
             pass
         return {"accepted": True, "duplicate": duplicate, "conversation_id": cid, "turn_id": turn_id}
+
+    def _message_context(self, binding_id: str, conversation_id: str, message: InboundMessage,
+                         channel: str) -> tuple[str, list[str]]:
+        """What the channel says about a message beyond its words, and its pictures for the AI to see: the pictures
+        sent with it and, for a reply in a thread, the thread's first message (the person's, with its pictures, or
+        this conversation's own answer). Facts the channel gives, never a reading of the words."""
+        notes: list[str] = []
+        pictures = list(message.pictures)
+        root = own = None
+        if message.reply_chain is not None:
+            with self.store._connect() as conn:
+                row = conn.execute("SELECT message_json FROM channel_inbox WHERE binding_id=? AND activity_id=? "
+                                   "AND state='accepted'", (binding_id, message.reply_chain.root_id)).fetchone()
+                own = conn.execute("SELECT text,finished_at FROM channel_deliveries WHERE binding_id=? AND "
+                                   "conversation_id=? AND platform_message_id=? AND state='sent' LIMIT 1",
+                                   (binding_id, conversation_id, message.reply_chain.root_id)).fetchone()
+            if row is not None:
+                try:
+                    found = InboundMessage.model_validate_json(row["message_json"])
+                except ValueError:
+                    found = None
+                # Only a message from the same chat and person: a thread never carries another person's words.
+                root = found if found is not None and found.thread_key == message.thread_key else None
+            if own is not None:
+                said = str(own["text"]).strip()
+                notes.append(f"It is a reply in a {channel} thread that starts with your own message of "
+                             f"{own['finished_at']}: \"{said[:1000]}{'…' if len(said) > 1000 else ''}\".")
+            elif root is None:
+                notes.append(f"It is a reply in a {channel} thread on an earlier message that is not in this conversation.")
+            else:
+                said = root.text.strip()
+                quoted = f': "{said[:1000]}{"…" if len(said) > 1000 else ""}"' if said else ""
+                shown = (f" ({_count(len(root.pictures), 'picture')}, shown with this message)" if root.pictures
+                         else "")
+                notes.append(f"It is a reply in a {channel} thread that starts with "
+                             f"{root.person.name or 'the same person'}'s message of {root.sent_at or 'earlier'}"
+                             f"{shown}{quoted}.")
+                pictures += root.pictures
+        if message.pictures:
+            notes.append(f"It comes with {_count(len(message.pictures), 'picture')}, shown with it.")
+        images, total, dropped = [], 0, message.unreadable_pictures
+        for picture in pictures:
+            size = len(picture.data_base64) * 3 // 4
+            if len(images) >= NATIVE_MEDIA_MAX_ITEMS or total + size > NATIVE_MEDIA_MAX_TOTAL_BYTES:
+                dropped += 1
+                continue
+            total += size
+            images.append(f"data:{picture.content_type};base64,{picture.data_base64}")
+        if dropped:
+            notes.append(f"{_count(dropped, 'picture')} sent with it could not be read or shown.")
+        return " ".join(notes), images
 
     def repair_inbox(self, limit: int = 50) -> int:
         """Finish messages accepted before an interruption whose turn was never saved."""
@@ -474,6 +554,37 @@ class ChannelService:
             return "The person is no longer allowed"
         return ""
 
+    # A message the core writes for a turn other than the person's own: the record that names the turn it came from.
+    _CARRIED_FROM = {"handoff-": "SELECT source_turn_id FROM expert_jobs WHERE job_id=?",
+                     "approved-": "SELECT source_turn_id FROM expert_reviews WHERE review_id=?",
+                     "checking-": "SELECT source_turn_id FROM expert_reviews WHERE review_id=?",
+                     "decision-": "SELECT source_turn_id FROM expert_reviews WHERE review_id=?"}
+
+    def _thread_ref_for(self, conn, speaker: dict, turn_id: str) -> str:
+        """Where a message for this turn goes: the chat, or the thread its person wrote in when the turn answers a
+        message from a thread, also later (a hand-off's words, an approved answer, a job's results, a retry).
+        Kept per message, so a thread never moves the chat's other answers. Read from ids and records only."""
+        thread_ref = json.loads(speaker.get("thread_ref_json") or "{}")
+        source = turn_id
+        for prefix, query in self._CARRIED_FROM.items():
+            if source.startswith(prefix):
+                found = conn.execute(query, (source[len(prefix):],)).fetchone()
+                source = found[0] if found else ""
+                break
+        for _ in range(8):  # "Send again" makes a copy of the turn; the copy answers the same message
+            retried = conn.execute("SELECT retry_of_turn_id FROM coordinator_turns WHERE conversation_id=? AND turn_id=?",
+                                   (speaker["conversation_id"], source)).fetchone() if source else None
+            if not retried or not retried[0]:
+                break
+            source = retried[0]
+        source = self.experts._root(speaker["conversation_id"], source, conn, 0, typed=True) if source else ""
+        row = conn.execute("SELECT message_json FROM channel_inbox WHERE binding_id=? AND turn_id=? AND state='accepted'",
+                           (speaker.get("binding_id") or "", source)).fetchone() if source else None
+        chain = (json.loads(row["message_json"] or "{}").get("reply_chain") if row is not None else None) or {}
+        if chain.get("chat_id") and chain.get("root_id"):
+            thread_ref = {**thread_ref, "chat_id": chain["chat_id"], "reply_chain_id": chain["root_id"]}
+        return canonical(thread_ref)
+
     def _insert_delivery(self, conn, speaker: dict, turn_id: str, kind: str, text: str, state: str, review_id: str = "",
                          *, error: str = "") -> None:
         if state in {"pending", "held"}:
@@ -486,7 +597,8 @@ class ChannelService:
             "INSERT OR IGNORE INTO channel_deliveries(delivery_id,binding_id,conversation_id,turn_id,kind,text,thread_ref_json,"
             "state,review_id,error,finished_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             ("dlv_" + digest([speaker["conversation_id"], turn_id, kind])[:32], speaker["binding_id"],
-             speaker["conversation_id"], turn_id, kind, text, speaker["thread_ref_json"] or "{}", state, review_id, error,
+             speaker["conversation_id"], turn_id, kind, text, self._thread_ref_for(conn, speaker, turn_id), state,
+             review_id, error,
              _now() if state == "dropped" else "", _now()))
         if state == "pending":
             self._ready_now(speaker["binding_id"])
