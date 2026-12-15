@@ -346,6 +346,7 @@ CREATE TABLE IF NOT EXISTS coordinator_turns (
  library_json TEXT NOT NULL DEFAULT '{}',
  retry_of_turn_id TEXT NOT NULL DEFAULT '',
  restore_hold INTEGER NOT NULL DEFAULT 0,
+ images_json TEXT NOT NULL DEFAULT '[]',
  PRIMARY KEY(conversation_id, turn_id)
 );
 CREATE TABLE IF NOT EXISTS coordinator_goals (
@@ -418,6 +419,7 @@ class CoordinatorService:
                 ("coordinator_turns", "retry_attempts", "INTEGER NOT NULL DEFAULT 0"),
                 ("coordinator_turns", "library_json", "TEXT NOT NULL DEFAULT '{}'"),
                 ("coordinator_turns", "retry_of_turn_id", "TEXT NOT NULL DEFAULT ''"),
+                ("coordinator_turns", "images_json", "TEXT NOT NULL DEFAULT '[]'"),
                 ("coordinator_goals", "restore_hold", "INTEGER NOT NULL DEFAULT 0"),
             ):
                 columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
@@ -845,23 +847,29 @@ class CoordinatorService:
 
     def accept_turn(self, tenant: str, owner: str, conversation_id: str, turn_id: str,
                     message: str, goals: list[Goal] | None = None,
-                    library_refs: list[dict] | None = None) -> dict:
+                    library_refs: list[dict] | None = None, images: list[str] | None = None) -> dict:
+        """images: pictures sent with the message, as data: URLs, shown to the AI with this turn's message."""
         conversation = self._conversation(tenant, owner, conversation_id)
         self._assert_accepting(conversation)
         if not turn_id or not message:
             raise CoordinatorConflict("Turn ID and message are required")
+        if any(not isinstance(item, str) or not item.startswith("data:image/") or ";base64," not in item
+               for item in images or []):
+            raise CoordinatorConflict("A picture must be a base64 data: URL")
+        images_json = canonical(list(images or []))
         goals = goals or []
         config = CoordinatorConfig.model_validate_json(conversation["config_json"])
         refs = self._library_refs(library_refs) if library_refs is not None else None
         with self.store._connect() as conn:
             accepted = conn.execute(
-                "SELECT message,library_json FROM coordinator_turns WHERE conversation_id=? AND turn_id=?",
+                "SELECT message,library_json,images_json FROM coordinator_turns WHERE conversation_id=? AND turn_id=?",
                 (conversation_id, turn_id),
             ).fetchone()
         resolved = None
         if accepted:
             previous = json.loads(str(accepted["library_json"] or "{}"))
-            if accepted["message"] != message or (refs is not None and refs != previous.get("refs", [])):
+            if (accepted["message"] != message or (accepted["images_json"] or "[]") != images_json
+                    or (refs is not None and refs != previous.get("refs", []))):
                 raise CoordinatorConflict("Turn idempotency key changed content")
         elif refs:
             library = self._library_owner()
@@ -891,8 +899,9 @@ class CoordinatorService:
                         connection=conn, resolved=selection,
                     )
                 conn.execute(
-                    "INSERT INTO coordinator_turns(conversation_id,turn_id,message,library_json,created_at) VALUES(?,?,?,?,?)",
-                    (conversation_id, turn_id, message, canonical(selection), now()),
+                    "INSERT INTO coordinator_turns(conversation_id,turn_id,message,library_json,images_json,created_at) "
+                    "VALUES(?,?,?,?,?,?)",
+                    (conversation_id, turn_id, message, canonical(selection), images_json, now()),
                 )
                 conn.execute("UPDATE coordinator_conversations SET library_json=? WHERE conversation_id=?", (canonical(selection), conversation_id))
             self._accept_goals(conn, conversation_id, turn_id, goals, config.max_goals, application=config.application is not None)
@@ -1788,7 +1797,14 @@ class CoordinatorService:
                     # either admits it or returns an explicit budget error. No silent slicing.
                     prior = conn.execute("SELECT * FROM coordinator_turns WHERE conversation_id=? AND created_at<=? ORDER BY created_at,turn_id", (conversation_id, turn["created_at"])).fetchall()
                     for item in prior:
-                        messages.append({"role": "user" if item["origin"] == "interactive" else "tool", "content": item["message"]})
+                        content: Any = item["message"]
+                        pictures = json.loads(item["images_json"] or "[]") if item["turn_id"] == turn_id else []
+                        if pictures:
+                            # The message's own pictures go with it as pictures; the provider's image path gives
+                            # them to the AI. Earlier turns keep their words, which say a picture was sent.
+                            content = [{"type": "text", "text": item["message"]},
+                                       *({"type": "image_url", "image_url": {"url": url}} for url in pictures)]
+                        messages.append({"role": "user" if item["origin"] == "interactive" else "tool", "content": content})
                         if item["response_json"]:
                             response = json.loads(item["response_json"])
                             for choice in response.get("choices", []):
@@ -2316,9 +2332,10 @@ class CoordinatorService:
             else:
                 if not interactive_retry_available(self, conversation, source, connection=conn):
                     raise CoordinatorConflict("Failed planning attempt is not available for retry")
-                conn.execute("INSERT INTO coordinator_turns(conversation_id,turn_id,message,origin,library_json,retry_of_turn_id,created_at) "
-                             "VALUES(?,?,?,'interactive',?,?,?)",
-                             (conversation_id, retry_id, source["message"], source["library_json"], source_turn_id, now()))
+                conn.execute("INSERT INTO coordinator_turns(conversation_id,turn_id,message,origin,library_json,retry_of_turn_id,"
+                             "images_json,created_at) VALUES(?,?,?,'interactive',?,?,?,?)",
+                             (conversation_id, retry_id, source["message"], source["library_json"], source_turn_id,
+                              source["images_json"] or "[]", now()))
         # Maintenance and duplicate calls recover this one accepted child through the usual owner.
         self.start_turn(tenant, owner, conversation_id, retry_id)
         return turn_status(self, tenant, owner, conversation_id, retry_id)

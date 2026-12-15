@@ -289,10 +289,24 @@ the owner is not listed.*
   the CLI creates a Teams-managed bot in socket mode and writes its secret to a private file in the
   state folder; the signed-in owner becomes the first allowed person; one package process runs per
   connected channel and survives runtime restarts. **Install in Teams** follows; **Test in Teams**
-  only once a first message has come through (hurdle 9 below). The first version sends and receives text in personal chats; a message from a group chat or
-  a team channel gets no answer, so no reply is read by people the owner did not list. Files and group chats are
+  only once a first message has come through (hurdle 9 below). It sends and receives messages in personal chats; a message from a group chat or
+  a team channel gets no answer, so no reply is read by people the owner did not list. Uploaded files and group chats are
   later capabilities; Teams file requests need a certificate, federated credential or managed
   identity (Microsoft, 20 November 2026).
+- **Pictures pasted into a message reach the AI as pictures.** The package reads them with the bot's own
+  sign-in (the SDK's `ctx.files`), up to 4 a message, PNG, JPEG, GIF or WebP, each up to 8 MB. A message
+  may be a picture alone. A picture that cannot be read is not hidden: the AI is told how many could not be
+  read or shown. The pictures go with that message's turn only; later turns keep its words, which say a
+  picture came with it.
+- **A reply in a Teams thread stays in the person's one conversation** and the AI is told it is a reply in a
+  thread, with the thread's first message: the person's (its words and its pictures) when it reached the Expert
+  from the same chat, or the Expert's own answer when the thread starts on it. A thread on a message from another
+  chat carries none of it. The answer goes back into
+  that thread (the SDK's `app.reply`, a preview feature); when Teams refuses the thread it goes to the chat.
+  So does everything that carries on from that message, found from its records: a hand-off's first words, the
+  answer with a job's results, an answer the owner approved, an answer sent again, the line saying the owner is
+  being asked. The chat's
+  other answers stay in the chat.
 
 An Expert may have a picture (**Choose a picture** under What Does This Expert Do?: any image, cut to a centred square at 192 by 192 in
 the browser). It is kept in the install's state, not in the Expert's versions, and becomes its Teams
@@ -465,7 +479,11 @@ of these requirements before the person meets it, and does the steps Microsoft l
   own Chat has its own). The job's coordinator starts in it and its Workers on this computer work in it. With
   full access a job can still read other folders: this keeps people's work apart by default, it is not a wall.
   A sandboxed workspace is the wall.
-- Slack, files in Teams, group chats and approving from inside Teams are later capabilities.
+- Slack, uploaded files in Teams (pasted pictures work), group chats and approving from inside Teams are later
+  capabilities. Uploaded files need the Teams app to allow files (`supportsFiles`), a change to the app itself.
+- A thread's first message is shown with a reply only when it reached the Expert from the same chat or is one
+  of the Expert's own sent answers in that conversation. For any other thread, such as one on a picture sent
+  before this version, the AI is told only that the message is a reply in a thread.
 - A new Teams app starts with the CLI's placeholder details ("Developer", example.com links) until the
   owner sets the four under **Details Teams shows for this app** on the Channels card (Microsoft requires
   all four: HTTPS links with a domain and a developer name of at most 32 characters); xPerfect applies

@@ -32,17 +32,22 @@ xPerfect is licensed under [Apache 2.0](LICENSE); this does not change GlassHive
 
 [Visual user guide](https://www.xperfect.ai/docs/) · [Website changelog](https://www.xperfect.ai/changelog/)
 
-## 2026-12-15 — When an expert's main AI is signed out, its backup answers.
+## 2026-12-15 — Experts on Teams see pasted pictures and threads, and a signed-out main AI hands over to its backup.
 
-> **Summary:** If the AI an expert talks with is signed out on this computer, a message now goes to the expert's backup AI before anything starts, instead of failing. The next message after signing back in goes to the main AI again.
+> **Summary:** If the AI an expert talks with is signed out on this computer, a message now goes to the expert's backup AI before anything starts, instead of failing. The next message after signing back in goes to the main AI again. On Teams, a picture pasted into a message now reaches the expert's AI as a picture, and a reply in a thread is answered in that thread with the thread's first message in view.
 >
 > **Example:** Claude Code is signed out on the expert's computer and a colleague messages the expert on Teams. Codex, the expert's backup, answers, and Activity says the backup took over because Claude is signed out on this computer.
 >
-> **Topics:** Experts, Reliability
+> **Topics:** Experts, Reliability, Integrations
 
 - **Benefit:** An expert keeps answering when its main AI's sign-in ends, as long as its backup is signed in.
+- **Benefit:** A colleague can paste a screenshot to an expert on Teams and ask about it in the screenshot's thread, and the answer is about that screenshot, in that thread.
 
 - **Fixed:** A message to an expert whose main AI was signed out on this computer failed even with a signed-in backup: the sign-in check refused it before the backup could take over, and it also closed the backup Worker the conversation was using. The backup now takes over before the turn starts, and the conversation keeps its backup Worker while the main AI stays signed out.
+- **Added:** Teams messages carry their pasted pictures (up to 4 a message, PNG, JPEG, GIF or WebP, up to 8 MB each) to the expert's AI as pictures, read with the bot's own sign-in. A message may be a picture alone, and a picture that cannot be read is named to the AI as unread rather than hidden. Only that message's turn carries its pictures; later turns keep its words.
+- **Added:** A reply in a Teams thread stays in the person's one conversation, tells the AI it is a reply in a thread, and brings the thread's first message, words and pictures, when it reached the expert from the same chat. The answer goes back into that thread, or to the chat when Teams refuses the thread, and so do a hand-off's first words, the answer with a job's results and an answer the owner approved; the chat's other answers stay in the chat.
+- **Fixed:** A Teams message with a picture and no words was dropped without a trace, and a reply written in a thread was answered in the main chat without the thread's first message, so the expert guessed from older chat history.
+- **Preserved:** Uploaded files in Teams are still not read: they need the Teams app to allow files, a change to the app itself. Not yet established: the Claude route reading a Teams picture on a running install.
 
 ## 2026-12-10 — Tell your expert something about one person. Only what you approve reaches them.
 
