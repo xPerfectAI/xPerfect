@@ -418,7 +418,8 @@ of these requirements before the person meets it, and does the steps Microsoft l
   its job at once instead of waiting for the next pass over every conversation.
 - A backup is another AI on this computer's sign-in. It is the conversation's armed fallback: the
   provider switches to it only before the reply starts, while the main route is in a quota or
-  rate-limit cool-down. A chat keeps the AI it started with: when that AI is at a limit it falls
+  rate-limit cool-down or the main AI is signed out on this computer. The sign-in is checked at
+  each turn, so the next turn after signing back in returns to the main AI. A chat keeps the AI it started with: when that AI is at a limit it falls
   back to the Expert's current talking AI, then that AI's backup (another AI first, then another
   model of the same AI), for as long as the provider says the limit lasts. The owner sees each switch, and each reply a limit
   stopped with no backup, under Recent on Activity. Saving a backup the runtime cannot honour is

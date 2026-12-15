@@ -6065,18 +6065,28 @@ class ConversationProvider:
                 model=candidate.native_model,
             )
 
-        health = open_cooldown(model, primary_account)
-        if (
-            not health
-            or str(health.get("failure_class") or "") not in _PRESELECTABLE_ROUTE_FAILURES
-            or open_cooldown(fallback_model, fallback_account)
-        ):
+        if open_cooldown(fallback_model, fallback_account):
             return payload, None
+        health = open_cooldown(model, primary_account)
+        if health and str(health.get("failure_class") or "") in _PRESELECTABLE_ROUTE_FAILURES:
+            failure_class, runtime_label = str(health.get("failure_class") or ""), str(health.get("runtime") or "")
+        else:
+            # A primary whose sign-in is gone on this computer refuses the turn before anything starts.
+            # Deciding here keeps the conversation's current Worker instead of replacing it with one
+            # that cannot run. The next turn checks again, so a sign-in returns the turn to its primary.
+            scope = origin_scope if isinstance(origin_scope, dict) else {}
+            execution_mode = str(scope.get("execution_mode") or "host").strip().lower()
+            if (self._route_preflight_code(model, execution_mode) != "provider_auth_missing"
+                    or self._route_preflight_code(fallback_model, execution_mode)):
+                return payload, None
+            health = {}
+            failure_class = "provider_auth_missing"
+            runtime_label = self.service._initial_runtime_label(model.harness_profile, execution_mode)
         return fallback_payload, {
             "profile": model.harness_profile,
-            "runtime": str(health.get("runtime") or ""),
+            "runtime": runtime_label,
             "model": model.native_model,
-            "failureClass": str(health.get("failure_class") or ""),
+            "failureClass": failure_class,
             "cooldownUntil": str(health.get("cooldown_until") or ""),
             "fallbackEligible": True,
             "fallbackProfile": fallback_model.harness_profile,
@@ -6084,6 +6094,14 @@ class ConversationProvider:
             "requestedModel": model.id,
             "decidedBeforeAdmission": True,
         }
+
+    def _route_preflight_code(self, model: HarnessModel, execution_mode: str) -> str:
+        """The typed reason the runtime's own start check refuses this route now; empty when it can start."""
+        try:
+            self.service._ensure_runtime_available(model.harness_profile, execution_mode)
+        except Exception as exc:  # any refusal means this route cannot take the turn
+            return str(getattr(exc, "code", "") or getattr(exc, "failure_class", "") or type(exc).__name__)
+        return ""
 
     def _start_impl(
         self,
